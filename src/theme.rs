@@ -117,10 +117,22 @@ pub fn setup(ctx: &egui::Context) {
             .font_data
             .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
     };
-    add_font("Inter Regular", include_bytes!("../assets/fonts/Inter-Regular.ttf"));
-    add_font("Inter Medium", include_bytes!("../assets/fonts/Inter-Medium.ttf"));
-    add_font("Inter SemiBold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf"));
-    add_font("Inter Bold", include_bytes!("../assets/fonts/Inter-Bold.ttf"));
+    add_font(
+        "Inter Regular",
+        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    );
+    add_font(
+        "Inter Medium",
+        include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    );
+    add_font(
+        "Inter SemiBold",
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    );
+    add_font(
+        "Inter Bold",
+        include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+    );
     add_font(
         "JetBrains Mono Medium",
         include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
@@ -148,7 +160,11 @@ pub fn setup(ctx: &egui::Context) {
         (FAMILY_MEDIUM, "Inter Medium", "Inter Regular"),
         (FAMILY_SEMIBOLD, "Inter SemiBold", "Inter Regular"),
         (FAMILY_BOLD, "Inter Bold", "Inter Regular"),
-        (FAMILY_MONO_BOLD, "JetBrains Mono Bold", "JetBrains Mono Medium"),
+        (
+            FAMILY_MONO_BOLD,
+            "JetBrains Mono Bold",
+            "JetBrains Mono Medium",
+        ),
     ] {
         fonts.families.insert(
             FontFamily::Name(family.into()),
@@ -158,16 +174,27 @@ pub fn setup(ctx: &egui::Context) {
 
     ctx.set_fonts(fonts);
 
-    let mut style = (*ctx.style()).clone();
-    style.text_styles.insert(TextStyle::Body, font_regular(14.0));
-    style.text_styles.insert(TextStyle::Button, font_medium(14.0));
-    style.text_styles.insert(TextStyle::Small, font_regular(12.0));
-    style.text_styles.insert(TextStyle::Heading, font_semibold(26.0));
-    style.text_styles.insert(TextStyle::Monospace, font_mono(13.0));
-    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.button_padding = egui::vec2(14.0, 8.0);
-    style.spacing.interact_size.y = 36.0;
-    ctx.set_style(style);
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.all_styles_mut(|style| {
+        style
+            .text_styles
+            .insert(TextStyle::Body, font_regular(14.0));
+        style
+            .text_styles
+            .insert(TextStyle::Button, font_medium(14.0));
+        style
+            .text_styles
+            .insert(TextStyle::Small, font_regular(12.0));
+        style
+            .text_styles
+            .insert(TextStyle::Heading, font_semibold(26.0));
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, font_mono(13.0));
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.button_padding = egui::vec2(14.0, 8.0);
+        style.spacing.interact_size.y = 36.0;
+    });
 
     let mut visuals = Visuals::dark();
     visuals.panel_fill = BG;
@@ -196,7 +223,7 @@ pub fn setup(ctx: &egui::Context) {
         spread: 0,
         color: black(0.45),
     };
-    ctx.set_visuals(visuals);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals);
 }
 
 /// Soft drop shadow for cards.

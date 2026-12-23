@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Galley, Pos2, Rect, Response, Sense, Stroke,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response, Sense, Stroke,
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
@@ -19,9 +19,7 @@ pub enum Icon {
     Shield,
     Info,
     Display,
-    Keyboard,
     Check,
-    ArrowRight,
     Warning,
 }
 
@@ -32,7 +30,10 @@ pub fn paint_logo(painter: &egui::Painter, rect: Rect, accent: Color32, dim: f32
 
     let inset = rect.width() * 0.22;
     let inner = rect.shrink(inset);
-    let line = Stroke::new((rect.width() * 0.045).max(1.2), theme::fade(theme::ON_ACCENT, 0.26 * dim));
+    let line = Stroke::new(
+        (rect.width() * 0.045).max(1.2),
+        theme::fade(theme::ON_ACCENT, 0.26 * dim),
+    );
 
     for i in 1..3 {
         let t = i as f32 / 3.0;
@@ -72,42 +73,47 @@ pub fn paint_keycap(
     painter.rect_filled(lip, radius, theme::black(0.35));
     painter.rect_filled(rect, radius, fill);
     painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
-    painter.text(rect.center(), Align2::CENTER_CENTER, label, font, text_color);
-}
-
-/// Draw a rounded status pill anchored at its left-center point. Returns its rect.
-#[allow(clippy::too_many_arguments)]
-pub fn paint_badge(
-    painter: &egui::Painter,
-    left_center: Pos2,
-    text: &str,
-    font: FontId,
-    fill: Color32,
-    text_color: Color32,
-    pad_x: f32,
-    height: f32,
-) -> Rect {
-    let galley = painter.layout_no_wrap(text.to_owned(), font, text_color);
-    let width = galley.size().x + pad_x * 2.0;
-    let rect = Rect::from_min_size(
-        pos2(left_center.x, left_center.y - height * 0.5),
-        vec2(width, height),
-    );
-    painter.rect_filled(rect, CornerRadius::same((height * 0.5).min(127.0) as u8), fill);
-    painter.galley(
-        pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5),
-        galley,
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font,
         text_color,
     );
-    rect
 }
 
-/// Paint a pulsing status dot.
-pub fn paint_status_dot(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32, pulse: f32) {
-    if pulse > 0.0 {
-        painter.circle_filled(center, radius + 4.0 + pulse * 2.5, theme::with_alpha(color, 0.16 * (1.0 - pulse)));
+/// Soft radial light built from a triangle fan. `inner` is at the centre,
+/// `outer` at the rim. Shared by the overlay bloom and the settings preview.
+pub fn radial_glow(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    inner: Color32,
+    outer: Color32,
+    segments: usize,
+) {
+    use egui::epaint::{Mesh, Vertex, WHITE_UV};
+
+    let mut mesh = Mesh::default();
+    mesh.vertices.push(Vertex {
+        pos: center,
+        uv: WHITE_UV,
+        color: inner,
+    });
+    for i in 0..segments {
+        let angle = i as f32 / segments as f32 * std::f32::consts::TAU;
+        mesh.vertices.push(Vertex {
+            pos: center + vec2(angle.cos(), angle.sin()) * radius,
+            uv: WHITE_UV,
+            color: outer,
+        });
     }
-    painter.circle_filled(center, radius, color);
+    for i in 0..segments {
+        let a = 1 + i as u32;
+        let b = 1 + ((i + 1) % segments) as u32;
+        mesh.indices.extend_from_slice(&[0, a, b]);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 // ---------------------------------------------------------------------------
@@ -117,7 +123,12 @@ pub fn paint_status_dot(painter: &egui::Painter, center: Pos2, radius: f32, colo
 /// Draw an icon inside `rect` using `color`.
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, width: f32) {
     let stroke = Stroke::new(width, color);
-    let p = |x: f32, y: f32| pos2(rect.left() + rect.width() * x, rect.top() + rect.height() * y);
+    let p = |x: f32, y: f32| {
+        pos2(
+            rect.left() + rect.width() * x,
+            rect.top() + rect.height() * y,
+        )
+    };
     let line = |a: Pos2, b: Pos2| {
         painter.line_segment([a, b], stroke);
     };
@@ -181,24 +192,9 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             line(p(0.5, 0.68), p(0.5, 0.86));
             line(p(0.30, 0.88), p(0.70, 0.88));
         }
-        Icon::Keyboard => {
-            let body = Rect::from_min_max(p(0.06, 0.24), p(0.94, 0.78));
-            painter.rect_stroke(body, CornerRadius::same(4), stroke, StrokeKind::Inside);
-            for x in [0.24, 0.40, 0.56, 0.72] {
-                painter.circle_filled(p(x, 0.42), rect.width() * 0.045, color);
-            }
-            line(p(0.30, 0.64), p(0.70, 0.64));
-        }
         Icon::Check => {
             painter.add(egui::Shape::line(
                 vec![p(0.16, 0.53), p(0.40, 0.76), p(0.84, 0.25)],
-                stroke,
-            ));
-        }
-        Icon::ArrowRight => {
-            line(p(0.14, 0.5), p(0.84, 0.5));
-            painter.add(egui::Shape::line(
-                vec![p(0.58, 0.24), p(0.85, 0.5), p(0.58, 0.76)],
                 stroke,
             ));
         }
@@ -221,13 +217,19 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
 pub fn toggle(ui: &mut Ui, on: &mut bool, accent: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    let t = ui.ctx().animate_bool_with_time(response.id.with("k2m-toggle"), *on, 0.14);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("k2m-toggle"), *on, 0.14);
     let painter = ui.painter();
     let track = theme::mix(theme::SURFACE_HOVER, accent, t);
     painter.rect_filled(rect, CornerRadius::same(13), track);
     let knob_radius = 9.0;
     let knob_x = egui::lerp((rect.left() + 13.0)..=(rect.right() - 13.0), t);
-    painter.circle_filled(pos2(knob_x, rect.center().y + 1.2), knob_radius, theme::black(0.28));
+    painter.circle_filled(
+        pos2(knob_x, rect.center().y + 1.2),
+        knob_radius,
+        theme::black(0.28),
+    );
     painter.circle_filled(pos2(knob_x, rect.center().y), knob_radius, Color32::WHITE);
     if response.clicked() {
         *on = !*on;
@@ -236,7 +238,13 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, accent: Color32) -> Response {
 }
 
 /// A pill-shaped segmented selector. Returns true if the selection changed.
-pub fn segmented(ui: &mut Ui, id_salt: &str, options: &[&str], selected: &mut usize, accent: Color32) -> bool {
+pub fn segmented(
+    ui: &mut Ui,
+    id_salt: &str,
+    options: &[&str],
+    selected: &mut usize,
+    accent: Color32,
+) -> bool {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 44.0), Sense::hover());
     let painter = ui.painter().clone();
@@ -261,7 +269,7 @@ pub fn segmented(ui: &mut Ui, id_salt: &str, options: &[&str], selected: &mut us
         .shrink2(vec2(1.0, 0.0));
         let response = ui.interact(
             seg_rect,
-            ui.id().with((id_salt, "segment", index)),
+            ui.scope_id().with((id_salt, "segment", index)),
             Sense::click(),
         );
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -314,7 +322,7 @@ pub fn swatches(ui: &mut Ui, selected: &mut Accent, accent: Color32) -> bool {
         let hit = Rect::from_center_size(center, Vec2::splat(38.0));
         let response = ui.interact(
             hit,
-            ui.id().with(("swatch", option.label())),
+            ui.scope_id().with(("swatch", option.label())),
             Sense::click(),
         );
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -376,18 +384,27 @@ pub enum ButtonKind {
     Primary,
     Secondary,
     Ghost,
-    Danger,
 }
 
 /// A custom-painted button with consistent height and hover feedback.
-pub fn button(ui: &mut Ui, label: &str, kind: ButtonKind, accent: Color32, enabled: bool) -> Response {
+pub fn button(
+    ui: &mut Ui,
+    label: &str,
+    kind: ButtonKind,
+    accent: Color32,
+    enabled: bool,
+) -> Response {
     let font = theme::font_semibold(13.5);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), theme::TEXT);
     let height = 38.0;
     let width = (galley.size().x + 34.0).max(84.0);
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
     let response = if enabled {
         response.on_hover_cursor(CursorIcon::PointingHand)
@@ -411,28 +428,67 @@ pub fn button(ui: &mut Ui, label: &str, kind: ButtonKind, accent: Color32, enabl
             } else {
                 theme::BORDER_SOFT
             };
-            (fill, Stroke::new(1.0, border), if enabled { theme::ON_ACCENT } else { theme::TEXT_MUTED })
+            (
+                fill,
+                Stroke::new(1.0, border),
+                if enabled {
+                    theme::ON_ACCENT
+                } else {
+                    theme::TEXT_MUTED
+                },
+            )
         }
         ButtonKind::Secondary => (
-            if hovered { theme::SURFACE_HOVER } else { theme::SURFACE_RAISED },
-            Stroke::new(1.0, if hovered { theme::mix(theme::BORDER, accent, 0.55) } else { theme::BORDER }),
-            if enabled { theme::TEXT } else { theme::TEXT_MUTED },
+            if hovered {
+                theme::SURFACE_HOVER
+            } else {
+                theme::SURFACE_RAISED
+            },
+            Stroke::new(
+                1.0,
+                if hovered {
+                    theme::mix(theme::BORDER, accent, 0.55)
+                } else {
+                    theme::BORDER
+                },
+            ),
+            if enabled {
+                theme::TEXT
+            } else {
+                theme::TEXT_MUTED
+            },
         ),
         ButtonKind::Ghost => (
-            if hovered { theme::white(0.06) } else { Color32::TRANSPARENT },
-            Stroke::new(1.0, if hovered { theme::BORDER } else { Color32::TRANSPARENT }),
-            if enabled { theme::TEXT_SECONDARY } else { theme::TEXT_MUTED },
-        ),
-        ButtonKind::Danger => (
-            if hovered { theme::with_alpha(theme::DANGER, 0.14) } else { Color32::TRANSPARENT },
-            Stroke::new(1.0, theme::with_alpha(theme::DANGER, 0.45)),
-            theme::DANGER,
+            if hovered {
+                theme::white(0.06)
+            } else {
+                Color32::TRANSPARENT
+            },
+            Stroke::new(
+                1.0,
+                if hovered {
+                    theme::BORDER
+                } else {
+                    Color32::TRANSPARENT
+                },
+            ),
+            if enabled {
+                theme::TEXT_SECONDARY
+            } else {
+                theme::TEXT_MUTED
+            },
         ),
     };
 
     painter.rect_filled(rect, CornerRadius::same(10), fill);
     painter.rect_stroke(rect, CornerRadius::same(10), stroke, StrokeKind::Inside);
-    painter.text(rect.center(), Align2::CENTER_CENTER, label, font, text_color);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        text_color,
+    );
     response
 }
 
@@ -450,21 +506,29 @@ pub fn nav_item(
     let painter = ui.painter();
 
     if selected {
-        painter.rect_filled(rect, CornerRadius::same(10), theme::with_alpha(accent, 0.13));
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(10),
+            theme::with_alpha(accent, 0.13),
+        );
         painter.rect_stroke(
             rect,
             CornerRadius::same(10),
             Stroke::new(1.0, theme::with_alpha(accent, 0.25)),
             StrokeKind::Inside,
         );
-        let bar = Rect::from_min_size(pos2(rect.left(), rect.top() + 10.0), vec2(3.0, rect.height() - 20.0));
+        let bar = Rect::from_min_size(
+            pos2(rect.left(), rect.top() + 10.0),
+            vec2(3.0, rect.height() - 20.0),
+        );
         painter.rect_filled(bar, CornerRadius::same(2), accent);
     } else if response.hovered() {
         painter.rect_filled(rect, CornerRadius::same(10), theme::white(0.045));
     }
 
     let icon_color = if selected { accent } else { theme::TEXT_MUTED };
-    let icon_rect = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(17.0));
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(17.0));
     paint_icon(painter, icon_rect, icon, icon_color, 1.7);
 
     let text_color = if selected {
@@ -478,7 +542,11 @@ pub fn nav_item(
         pos2(rect.left() + 44.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        if selected { theme::font_semibold(13.5) } else { theme::font_medium(13.5) },
+        if selected {
+            theme::font_semibold(13.5)
+        } else {
+            theme::font_medium(13.5)
+        },
         text_color,
     );
 
@@ -487,9 +555,4 @@ pub fn nav_item(
     }
 
     response
-}
-
-/// Layout helper: a measured galley for wrapping body copy.
-pub fn wrap_text(painter: &egui::Painter, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<Galley> {
-    painter.layout(text.to_owned(), font, color, width)
 }

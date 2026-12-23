@@ -24,7 +24,11 @@ pub struct DisplayInfo {
 
 impl DisplayInfo {
     pub fn resolution_label(&self) -> String {
-        format!("{} × {}", self.rect.width.round() as i64, self.rect.height.round() as i64)
+        format!(
+            "{} × {}",
+            self.rect.width.round() as i64,
+            self.rect.height.round() as i64
+        )
     }
 }
 
@@ -58,7 +62,6 @@ pub struct LastAction {
     pub coordinate: String,
     pub target: (f64, f64),
     pub display_name: String,
-    pub at: Instant,
 }
 
 /// Live diagnostics shown on the Permissions page and in the sidebar.

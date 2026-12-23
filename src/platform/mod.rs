@@ -6,8 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::action::Action;
-use crate::state::{DisplayInfo, SharedState};
+use crate::state::SharedState;
 
 pub type Shared = Arc<Mutex<SharedState>>;
 

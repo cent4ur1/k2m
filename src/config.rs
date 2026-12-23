@@ -26,15 +26,6 @@ impl Hotkey {
         }
     }
 
-    /// Compact name used in the overlay sidebar.
-    pub const fn compact(self) -> &'static str {
-        match self {
-            Self::RightCommand => "Right Cmd",
-            Self::RightOption => "Right Opt",
-            Self::RightControl => "Right Ctrl",
-        }
-    }
-
     pub const fn description(self) -> &'static str {
         match self {
             Self::RightCommand => {
@@ -118,7 +109,8 @@ impl Default for Config {
 impl Config {
     /// Where the settings file lives for the current user.
     pub fn path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "", "K2M").map(|dirs| dirs.config_dir().join("config.json"))
+        directories::ProjectDirs::from("", "", "K2M")
+            .map(|dirs| dirs.config_dir().join("config.json"))
     }
 
     /// Load the config, falling back to defaults when it is missing or corrupt.
@@ -144,12 +136,14 @@ impl Config {
             return Err("Could not determine the config directory".to_owned());
         };
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|err| format!("Could not create {}: {err}", parent.display()))?;
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("Could not create {}: {err}", parent.display()))?;
         }
         let json = serde_json::to_string_pretty(self).map_err(|err| err.to_string())?;
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, json).map_err(|err| format!("Could not write {}: {err}", tmp.display()))?;
-        fs::rename(&tmp, &path).map_err(|err| format!("Could not replace {}: {err}", path.display()))?;
+        fs::rename(&tmp, &path)
+            .map_err(|err| format!("Could not replace {}: {err}", path.display()))?;
         Ok(())
     }
 

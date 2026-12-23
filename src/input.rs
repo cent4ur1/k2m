@@ -127,7 +127,7 @@ pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
                 match Action::from_letter(letter) {
                     Some(action) => InputResult::Action(action),
                     None => InputResult::Rejected(format!(
-                        "{} is not an action key — press G for left click or H for right click.",
+                        "{} isn't an action key. Try G (left) or H (right).",
                         letter.to_ascii_uppercase()
                     )),
                 }
@@ -148,7 +148,9 @@ mod tests {
     use super::*;
 
     fn letters(sequence: &mut Sequence, text: &str) -> Vec<InputResult> {
-        text.chars().map(|c| press(sequence, Key::Letter(c))).collect()
+        text.chars()
+            .map(|c| press(sequence, Key::Letter(c)))
+            .collect()
     }
 
     #[test]
@@ -158,7 +160,10 @@ mod tests {
         assert_eq!(seq.column_letter(), Some('A'));
         assert_eq!(press(&mut seq, Key::Letter('a')), InputResult::Updated);
         assert_eq!(seq.coordinate_label(), "A A");
-        assert_eq!(press(&mut seq, Key::Letter('g')), InputResult::Action(Action::LeftClick));
+        assert_eq!(
+            press(&mut seq, Key::Letter('g')),
+            InputResult::Action(Action::LeftClick)
+        );
     }
 
     #[test]
@@ -170,7 +175,10 @@ mod tests {
         );
         assert_eq!(seq.column_letter(), Some('Z'));
         assert_eq!(seq.row_letter(), Some('Z'));
-        assert_eq!(press(&mut seq, Key::Letter('h')), InputResult::Action(Action::RightClick));
+        assert_eq!(
+            press(&mut seq, Key::Letter('h')),
+            InputResult::Action(Action::RightClick)
+        );
     }
 
     #[test]
@@ -187,7 +195,10 @@ mod tests {
         let mut seq = Sequence::default();
         letters(&mut seq, "gh");
         assert_eq!(seq.coordinate_label(), "G H");
-        assert_eq!(press(&mut seq, Key::Letter('g')), InputResult::Action(Action::LeftClick));
+        assert_eq!(
+            press(&mut seq, Key::Letter('g')),
+            InputResult::Action(Action::LeftClick)
+        );
     }
 
     #[test]
@@ -217,15 +228,24 @@ mod tests {
         assert!(matches!(result, InputResult::Rejected(message) if message.contains('R')));
         // The sequence is preserved so another action can be tried immediately.
         assert_eq!(seq.coordinate_label(), "A A");
-        assert_eq!(press(&mut seq, Key::Letter('h')), InputResult::Action(Action::RightClick));
+        assert_eq!(
+            press(&mut seq, Key::Letter('h')),
+            InputResult::Action(Action::RightClick)
+        );
     }
 
     #[test]
     fn space_moves_only_when_coordinate_is_complete() {
         let mut seq = Sequence::default();
-        assert!(matches!(press(&mut seq, Key::Space), InputResult::Rejected(_)));
+        assert!(matches!(
+            press(&mut seq, Key::Space),
+            InputResult::Rejected(_)
+        ));
         letters(&mut seq, "zz");
-        assert_eq!(press(&mut seq, Key::Space), InputResult::Action(Action::MoveOnly));
+        assert_eq!(
+            press(&mut seq, Key::Space),
+            InputResult::Action(Action::MoveOnly)
+        );
         // Nothing was cleared by the rejected attempt.
         assert_eq!(seq.coordinate_label(), "Z Z");
     }

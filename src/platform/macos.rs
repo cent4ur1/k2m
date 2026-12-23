@@ -23,9 +23,9 @@ use core_graphics::event::{
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
 use objc2_app_kit::{
-    NSApplication, NSColor, NSScreen, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    NSApplication, NSColor, NSScreen, NSScreenSaverWindowLevel, NSWindowCollectionBehavior,
 };
-use objc2_foundation::MainThreadMarker;
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 
 use super::Shared;
 use crate::action::Action;
@@ -110,12 +110,23 @@ pub fn refresh_displays() -> Vec<DisplayInfo> {
         return Vec::new();
     };
     let screens = NSScreen::screens(mtm);
-    let main_height = NSScreen::mainScreen(mtm)
+    let mut all = Vec::with_capacity(screens.count());
+    for index in 0..screens.count() {
+        all.push(screens.objectAtIndex(index));
+    }
+    // AppKit's global coordinate space is anchored to the primary display,
+    // which is the screen whose frame origin is (0, 0).
+    let is_primary =
+        |frame: objc2_foundation::NSRect| frame.origin.x == 0.0 && frame.origin.y == 0.0;
+    let main_height = all
+        .iter()
+        .find(|screen| is_primary(screen.frame()))
         .map(|screen| screen.frame().size.height)
+        .or_else(|| NSScreen::mainScreen(mtm).map(|screen| screen.frame().size.height))
         .unwrap_or(0.0);
 
-    let mut displays = Vec::with_capacity(screens.count());
-    for (index, screen) in screens.iter().enumerate() {
+    let mut displays = Vec::with_capacity(all.len());
+    for (index, screen) in all.iter().enumerate() {
         let frame = screen.frame();
         let name = screen.localizedName().to_string();
         let lower = name.to_ascii_lowercase();
@@ -130,10 +141,26 @@ pub fn refresh_displays() -> Vec<DisplayInfo> {
                 frame.size.height,
             ),
             scale: screen.backingScaleFactor(),
-            is_main: index == 0,
+            is_main: is_primary(frame),
         });
     }
     displays
+}
+
+/// Height of the primary display in AppKit points; used to flip CoreGraphics
+/// (top-left origin) rectangles back into AppKit (bottom-left origin) space.
+fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
+    let screens = NSScreen::screens(mtm);
+    for index in 0..screens.count() {
+        let screen = screens.objectAtIndex(index);
+        let frame = screen.frame();
+        if frame.origin.x == 0.0 && frame.origin.y == 0.0 {
+            return frame.size.height;
+        }
+    }
+    NSScreen::mainScreen(mtm)
+        .map(|screen| screen.frame().size.height)
+        .unwrap_or(0.0)
 }
 
 /// Fallback used before the first display refresh, built from CoreGraphics only.
@@ -160,15 +187,20 @@ pub fn primary_display_info() -> DisplayInfo {
 
 /// Raise the overlay window above normal windows, full-screen apps and Spaces,
 /// while keeping it click-through and non-activating. Called on the main thread
-/// after egui has processed the overlay viewport for this frame.
-pub fn configure_overlay_window(visible: bool) {
+/// once per frame after egui has updated the overlay viewport.
+///
+/// `target` is the display the overlay should cover, in CoreGraphics points.
+/// The frame is applied through AppKit directly so the window always lands on
+/// the right monitor at exactly 1 point per point, independent of how winit
+/// scales positions on mixed-DPI setups.
+pub fn configure_overlay_window(visible: bool, target: Option<DisplayRect>) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
     let windows = app.windows();
-
-    for window in windows.iter() {
+    for index in 0..windows.count() {
+        let window = windows.objectAtIndex(index);
         if window.title().to_string() != OVERLAY_TITLE {
             continue;
         }
@@ -189,19 +221,39 @@ pub fn configure_overlay_window(visible: bool) {
         window.setBackgroundColor(Some(&NSColor::clearColor()));
 
         if visible {
+            if let Some(rect) = target {
+                let main_height = primary_screen_height(mtm);
+                let frame = NSRect::new(
+                    NSPoint::new(rect.x, main_height - rect.y - rect.height),
+                    NSSize::new(rect.width, rect.height),
+                );
+                let current = window.frame();
+                let differs = (current.origin.x - frame.origin.x).abs() > 0.5
+                    || (current.origin.y - frame.origin.y).abs() > 0.5
+                    || (current.size.width - frame.size.width).abs() > 0.5
+                    || (current.size.height - frame.size.height).abs() > 0.5;
+                if differs {
+                    window.setFrame_display(frame, true);
+                }
+                let was_visible = OVERLAY_WAS_VISIBLE.swap(true, Ordering::SeqCst);
+                if !was_visible {
+                    let applied = window.frame();
+                    log::info!(
+                        "K2M overlay covering display at CG ({:.0}, {:.0}) {:.0} × {:.0}; window frame now ({:.0}, {:.0}) {:.0} × {:.0}",
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        applied.origin.x,
+                        applied.origin.y,
+                        applied.size.width,
+                        applied.size.height
+                    );
+                }
+            }
             window.orderFrontRegardless();
-        }
-
-        let was_visible = OVERLAY_WAS_VISIBLE.swap(visible, Ordering::SeqCst);
-        if visible && !was_visible {
-            let frame = window.frame();
-            log::info!(
-                "K2M overlay window visible at AppKit frame ({:.1}, {:.1}) {:.1} × {:.1}",
-                frame.origin.x,
-                frame.origin.y,
-                frame.size.width,
-                frame.size.height
-            );
+        } else {
+            OVERLAY_WAS_VISIBLE.store(false, Ordering::SeqCst);
         }
         return;
     }
@@ -269,13 +321,7 @@ fn post_clicks(
 pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
     let point = CGPoint { x, y };
 
-    post_mouse(
-        CGEventType::MouseMoved,
-        point,
-        CGMouseButton::Left,
-        0,
-        None,
-    )?;
+    post_mouse(CGEventType::MouseMoved, point, CGMouseButton::Left, 0, None)?;
     thread::sleep(Duration::from_millis(6));
 
     match action {
@@ -536,8 +582,7 @@ fn handle_key_down(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> C
                         show_sidebar,
                     );
                     if let (Some(column), Some(row)) = (state.sequence.column, state.sequence.row) {
-                        let (x, y) =
-                            target_point(&session.display.rect, &layout, column, row);
+                        let (x, y) = target_point(&session.display.rect, &layout, column, row);
                         to_run = Some((
                             action,
                             x,
@@ -569,7 +614,6 @@ fn handle_key_down(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> C
                         coordinate,
                         target: (x, y),
                         display_name,
-                        at: Instant::now(),
                     });
                     state.repaint_ctx()
                 };
@@ -691,13 +735,10 @@ fn permission_thread(shared: Shared) {
 
 /// Start the permission watcher and the global input thread.
 pub fn start(shared: Shared) {
-    if let Err(err) = thread::Builder::new()
-        .name("k2m-input".to_owned())
-        .spawn({
-            let shared = shared.clone();
-            move || input_thread(shared)
-        })
-    {
+    if let Err(err) = thread::Builder::new().name("k2m-input".to_owned()).spawn({
+        let shared = shared.clone();
+        move || input_thread(shared)
+    }) {
         log::error!("Could not start K2M input thread: {err}");
     }
     if let Err(err) = thread::Builder::new()

@@ -17,6 +17,7 @@ pub struct RectF {
     pub h: f32,
 }
 
+#[allow(dead_code)] // small geometry helpers kept for tests and future backends
 impl RectF {
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
@@ -113,7 +114,8 @@ pub fn overlay_layout(width: f32, height: f32, show_sidebar: bool) -> OverlayLay
         let grid_x = ((w - side) * 0.5).max(24.0);
         let grid_y = top_margin + ((avail_h - side).max(0.0) * 0.5);
         let hint_w = (w - 32.0).clamp(180.0, 560.0);
-        let hint = RectF::new((w - hint_w) * 0.5, grid_y + side + 6.0, hint_w, 24.0);
+        let hint_y = (grid_y + side + 6.0).min(h - 28.0);
+        let hint = RectF::new((w - hint_w) * 0.5, hint_y, hint_w, 24.0);
 
         OverlayLayout {
             grid: RectF::new(grid_x, grid_y, side, side),
@@ -132,7 +134,12 @@ pub fn cell_center(layout: &OverlayLayout, column: u8, row: u8) -> (f32, f32) {
 }
 
 /// Convert a completed coordinate into a CoreGraphics global cursor position.
-pub fn target_point(display: &DisplayRect, layout: &OverlayLayout, column: u8, row: u8) -> (f64, f64) {
+pub fn target_point(
+    display: &DisplayRect,
+    layout: &OverlayLayout,
+    column: u8,
+    row: u8,
+) -> (f64, f64) {
     let (local_x, local_y) = cell_center(layout, column, row);
     (display.x + local_x as f64, display.y + local_y as f64)
 }
@@ -153,10 +160,7 @@ pub fn find_display<T>(
     {
         return Some(index);
     }
-    displays
-        .iter()
-        .position(|d| is_primary(d))
-        .or(Some(0))
+    displays.iter().position(|d| is_primary(d)).or(Some(0))
 }
 
 #[cfg(test)]
@@ -185,7 +189,10 @@ mod tests {
                 let layout = overlay_layout(w, h, show_sidebar);
                 let g = layout.grid;
                 assert!((g.w - g.h).abs() < 0.01, "grid should be square at {w}x{h}");
-                assert!(g.x >= 0.0 && g.y >= 0.0, "grid starts on screen at {w}x{h}: {g:?}");
+                assert!(
+                    g.x >= 0.0 && g.y >= 0.0,
+                    "grid starts on screen at {w}x{h}: {g:?}"
+                );
                 assert!(g.right() <= w + 0.01, "grid fits width at {w}x{h}: {g:?}");
                 assert!(g.bottom() <= h + 0.01, "grid fits height at {w}x{h}: {g:?}");
                 assert!((layout.cell * 26.0 - g.w).abs() < 0.001);
@@ -223,11 +230,15 @@ mod tests {
         let display = DisplayRect::new(-1920.0, -124.0, 1920.0, 1080.0);
 
         let (ax, ay) = target_point(&display, &layout, 0, 0);
-        assert!(ax < -1920.0 + 300.0);
+        // The grid is centred together with the sidebar, so column A sits a
+        // few hundred points in from the left edge of the display.
+        assert!(ax < -1920.0 + 380.0);
         assert!(ay < -124.0 + 200.0);
 
         let (zx, zy) = target_point(&display, &layout, 25, 25);
-        assert!(zx > -1920.0 + 1620.0);
+        // On a 1920-wide display the 980-point grid starts at x = 305, so the
+        // last column sits around x = 1266 in overlay-local points.
+        assert!(zx > -1920.0 + 1150.0 && zx < -1920.0 + 1400.0);
         assert!(zy > -124.0 + 880.0);
 
         assert!(display.contains(ax, ay));
@@ -260,10 +271,19 @@ mod tests {
         let rect = |d: &DisplayRect| *d;
         let primary = |d: &DisplayRect| d.x == 0.0;
 
-        assert_eq!(find_display(&displays, Some((-1700.0, 300.0)), rect, primary), Some(1));
-        assert_eq!(find_display(&displays, Some((300.0, 300.0)), rect, primary), Some(0));
+        assert_eq!(
+            find_display(&displays, Some((-1700.0, 300.0)), rect, primary),
+            Some(1)
+        );
+        assert_eq!(
+            find_display(&displays, Some((300.0, 300.0)), rect, primary),
+            Some(0)
+        );
         // Off-screen pointer falls back to the primary display.
-        assert_eq!(find_display(&displays, Some((9999.0, 9999.0)), rect, primary), Some(0));
+        assert_eq!(
+            find_display(&displays, Some((9999.0, 9999.0)), rect, primary),
+            Some(0)
+        );
         assert_eq!(find_display::<DisplayRect>(&[], None, rect, primary), None);
     }
 

@@ -56,7 +56,7 @@ pub fn perform_action(_action: Action, _x: f64, _y: f64) -> Result<(), String> {
     Err("The input backend for this operating system is not implemented yet.".to_owned())
 }
 
-pub fn configure_overlay_window(_visible: bool) {}
+pub fn configure_overlay_window(_visible: bool, _target: Option<crate::grid::DisplayRect>) {}
 
 pub fn bring_app_to_front() {}
 
