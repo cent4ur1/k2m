@@ -26,6 +26,10 @@ pub fn start(shared: Shared) {
     crate::state::notify(&ctx);
 }
 
+/// No native worker owns resources in the preview-only stub.
+pub fn shutdown() {}
+pub fn take_quit_request() -> bool { false }
+
 pub fn pointer_location() -> Option<(f64, f64)> {
     None
 }

@@ -19,6 +19,7 @@ use objc2_foundation::{MainThreadMarker, NSString};
 /// The UI polls this flag each frame and foregrounds the settings window when
 /// it is set. `swap` makes a request visible to exactly one consumer.
 static OPEN_SETTINGS_REQUEST: AtomicBool = AtomicBool::new(false);
+static QUIT_REQUEST: AtomicBool = AtomicBool::new(false);
 
 const STATUS_ITEM_TITLE: &str = "Keyboard to Mouse";
 const OPEN_SETTINGS_TITLE: &str = "Open settings";
@@ -47,11 +48,14 @@ define_class!(
 
         #[unsafe(method(quit:))]
         fn __quit(&self, _sender: *mut AnyObject) {
-            if let Some(mtm) = MainThreadMarker::new() {
-                NSApplication::sharedApplication(mtm).terminate(None);
-            } else {
+            if MainThreadMarker::new().is_none() {
                 log::error!("Keyboard to Mouse tray Quit was invoked off the main thread");
+                return;
             }
+            // AppKit exits through the same UI path as the window close action,
+            // where accepted preferences can be flushed before stopping workers.
+            QUIT_REQUEST.store(true, Ordering::Release);
+            self.ivars().ctx.request_repaint();
         }
     }
 );
@@ -106,6 +110,10 @@ pub fn prepare_native_application() {
 /// call. The result is consumed atomically.
 pub fn take_open_settings_request() -> bool {
     OPEN_SETTINGS_REQUEST.swap(false, Ordering::AcqRel)
+}
+
+pub fn take_quit_request() -> bool {
+    QUIT_REQUEST.swap(false, Ordering::AcqRel)
 }
 
 /// Install the Keyboard to Mouse status item. Call on the main thread after eframe has created

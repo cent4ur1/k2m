@@ -180,6 +180,7 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
             Ok(Box::new(app))
         }),
     );
+    platform::shutdown();
     let native_error = native_result
         .err()
         .map(|err| format!("Keyboard to Mouse could not start its window: {err}"));

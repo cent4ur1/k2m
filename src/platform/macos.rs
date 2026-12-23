@@ -277,6 +277,8 @@ fn post_mouse(
         .map_err(|_| "Could not create a HID event source".to_owned())?;
     let event = CGEvent::new_mouse_event(source, kind, point, button)
         .map_err(|_| "Could not create a mouse event".to_owned())?;
+    event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, super::macos_input::SYNTHETIC_EVENT_USER_DATA);
+    event.set_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID, std::process::id() as i64);
     if click_state > 0 {
         event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_state);
     }
@@ -311,7 +313,7 @@ fn post_clicks(
 
 /// Move the pointer to `(x, y)` in CoreGraphics global coordinates and perform
 /// `action` there. Runs on the input thread, never on the UI thread.
-pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
+fn execute_action(action: Action, x: f64, y: f64) -> Result<(), String> {
     let point = CGPoint { x, y };
 
     post_mouse(CGEventType::MouseMoved, point, CGMouseButton::Left, 0, None)?;
@@ -378,10 +380,53 @@ pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
     }
 }
 
+struct PostedAction {
+    action: Action,
+    x: f64,
+    y: f64,
+}
+
+struct ActionWorker {
+    sender: std::sync::mpsc::SyncSender<PostedAction>,
+    stopping: std::sync::Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
+}
+
+static ACTION_WORKER: std::sync::Mutex<Option<ActionWorker>> = std::sync::Mutex::new(None);
+
+/// Queue a click without sleeping on the event-tap run loop. The bounded queue
+/// refuses runaway bursts and shutdown drains nothing new.
+pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Refusing a non-finite pointer target".to_owned());
+    }
+    let mut slot = ACTION_WORKER.lock().map_err(|_| "Action worker lock poisoned".to_owned())?;
+    if slot.is_none() {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<PostedAction>(16);
+        let stopping = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        let handle = thread::Builder::new().name("k2m-actions".to_owned()).spawn(move || {
+            while let Ok(job) = receiver.recv() {
+                if stop.load(Ordering::Acquire) { break; }
+                if let Err(error) = execute_action(job.action, job.x, job.y) {
+                    log::error!("K2M could not post pointer action: {error}");
+                }
+            }
+        }).map_err(|error| format!("Could not start action worker: {error}"))?;
+        *slot = Some(ActionWorker { sender, stopping, handle });
+    }
+    let worker = slot.as_ref().expect("action worker just installed");
+    worker.sender.try_send(PostedAction { action, x, y })
+        .map_err(|_| "Pointer action queue is busy or unavailable".to_owned())
+}
+
 // ---------------------------------------------------------------------------
 // Input tap
 // ---------------------------------------------------------------------------
 
+#[cfg(any())]
+mod legacy {
+use super::*;
 struct LocalTapState {
     /// Physical modifier edges and whether this press remained a clean tap.
     modifier_down: std::cell::RefCell<[bool; 6]>,
@@ -840,7 +885,11 @@ pub fn start(shared: Shared) {
     }
 }
 
+}
+
 /// Expose the backend name to the settings diagnostics page.
 pub fn backend_name() -> &'static str {
     BACKEND_NAME
 }
+
+include!("macos_runtime.rs");

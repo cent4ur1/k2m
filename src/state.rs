@@ -103,6 +103,10 @@ pub struct SharedState {
     pub quick_click: Option<crate::config::ClickButton>,
     /// Directional hover is independent from the coordinate overlay session.
     pub hover_active: bool,
+    /// Monotonic revocation counter observed by native input workers. Local
+    /// key/button chases and motion must not outlive a settings, permission,
+    /// tap or shutdown boundary.
+    pub input_epoch: u64,
 }
 
 impl SharedState {
@@ -116,6 +120,7 @@ impl SharedState {
             ctx: None,
             quick_click: None,
             hover_active: false,
+            input_epoch: 0,
         }
     }
 
@@ -132,9 +137,9 @@ impl SharedState {
             self.dismiss_overlay();
             return false;
         }
+        self.revoke_input();
         let display = self.display_for_pointer(pointer);
         self.reset_input();
-        self.quick_click = None;
         self.overlay = Some(OverlaySession {
             display,
             opened_at: Instant::now(),
@@ -147,6 +152,15 @@ impl SharedState {
     pub fn dismiss_overlay(&mut self) {
         self.overlay = None;
         self.reset_input();
+        self.revoke_input();
+    }
+
+    /// Revoke physical-input associations without changing the user's Hover
+    /// preference. Native workers compare `input_epoch` and reset local state.
+    pub fn revoke_input(&mut self) {
+        self.quick_click = None;
+        self.hover_active = false;
+        self.input_epoch = self.input_epoch.wrapping_add(1);
     }
 
     pub fn stop_hover(&mut self) {

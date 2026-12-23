@@ -17,7 +17,7 @@ mod macos_input;
 #[cfg(target_os = "macos")]
 mod tray;
 #[cfg(target_os = "macos")]
-pub use tray::{install_tray, prepare_native_application, take_open_settings_request};
+pub use tray::{install_tray, prepare_native_application, take_open_settings_request, take_quit_request};
 #[cfg(target_os = "macos")]
 pub use macos::*;
 

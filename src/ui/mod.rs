@@ -146,24 +146,13 @@ impl K2mApp {
         let ctx_opt = {
             let mut state = self.shared.lock().unwrap();
             state.config = self.config.clone();
-            let enabled_turned_off = previous.enabled && !self.config.enabled;
-            if enabled_turned_off && state.overlay_is_open() {
+            if previous.enabled && !self.config.enabled && state.overlay_is_open() {
                 state.dismiss_overlay();
             }
-            if enabled_turned_off
-                || previous.quick_hotkey != self.config.quick_hotkey
-                || previous.quick_button != self.config.quick_button
-                || previous.click_mode != self.config.click_mode
-            {
-                state.quick_click = None;
-            }
-            if enabled_turned_off
-                || previous.hover_enabled != self.config.hover_enabled
-                || previous.hover_hotkey != self.config.hover_hotkey
-                || previous.hover_bindings != self.config.hover_bindings
-            {
-                state.stop_hover();
-            }
+            // Every accepted edit, including a preview/disable while already
+            // paused, is a new input generation. Native consumers discard
+            // held-motion and button-pairing state on the next event/tick.
+            state.revoke_input();
             state.repaint_ctx()
         };
         if !self.capturing() {
@@ -447,6 +436,12 @@ impl eframe::App for K2mApp {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
+        if ctx.viewport_id() == ViewportId::ROOT && platform::take_quit_request() {
+            self.flush_save();
+            platform::shutdown();
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         if ctx.viewport_id() == ViewportId::ROOT
             && ctx.input(|input| input.viewport().close_requested())
             && self.capture.is_none()
@@ -583,8 +578,11 @@ impl eframe::App for K2mApp {
     fn on_exit(&mut self) {
         if let Some(capture) = &self.capture {
             Self::capture_guard(capture).cancel_if_running();
-        } else if self.save_due.is_some() {
+        } else {
+            // A native close bypasses the tray and may arrive outside the
+            // debounce window. Persist the last accepted config either way.
             self.flush_save();
+            platform::shutdown();
         }
     }
 }
