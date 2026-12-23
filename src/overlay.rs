@@ -296,7 +296,7 @@ impl SubgridPainter<'_> {
             if rect.is_positive() {
                 let fill = theme::mix(tint, Color32::WHITE, 0.78);
                 self.painter
-                    .rect_filled(rect, CornerRadius::same(2), fade(fill));
+                    .rect_filled(rect, CornerRadius::ZERO, fade(fill));
             }
         }
 

@@ -1,213 +1,286 @@
-# AGENTS.md — working on K2M
+# AGENTS.md — working on Keyboard to Mouse
 
-Guidance for automated agents and new contributors. Read this before changing
-code; it explains the invariants that keep the renderer, the input backend and
-the settings window in agreement.
+Guidance for automated agents and contributors. Read it before changing the
+input policy, overlay, native backend or settings. Keep behavior that is
+implemented in source distinct from behavior that has been validated on a
+real Mac: compilation, unit tests and rendered screenshots cannot establish
+hardware input, permission, focus or pointer behavior.
 
 ## What this project is
 
-**K2M** (“keyboard two mouse”) is a keyboard-driven cursor-control app. The
-product name is always **K2M** — do not rename it, and do not call it
-“Mouseless”. Its interaction is:
+**Keyboard to Mouse**, abbreviated **K2M** in the interface, binary and
+bundle, is a keyboard-driven pointer tool. **macOS is the only supported
+platform.** Its native backend uses a CoreGraphics event tap and synthesized
+mouse events. Linux and Windows compile only the unsupported
+`src/platform/stub.rs`; they have no native input and are not preview
+backends. Do not promise native backends or free drag/scroll support.
 
-- A configured hotkey (`Right Command` by default on macOS) opens a
-  full-display grid for the display under the pointer, unless K2M is paused.
-  The native macOS backend is implemented; its event tap and physical behavior
-  **still require live validation**.
-- The overlay uses the full display: ten columns `A S D F G H J K L ;` left to
-  right and thirty rows `Q` through `/` top to bottom, for 300 cells. White
-  corner keycaps label each cell's physical column/row pair.
-- Input is **column → row → subcell → action**. The chosen cell reveals a
-  three-row × ten-column QWERTY subgrid. A third matrix key highlights a
-  subcell without acting. Only a highlighted subcell is action-ready; a
-  fourth key acts there. `G` left, `H` right, `D` double, `T` triple, `M`
-  middle, `B` back, `F` forward. `Space`/`Enter` move to the subcell centre
-  without clicking when action-ready. `Backspace` steps back subcell → row →
-  column; `Esc` dismisses without dispatch. The macOS backend drops repeats
-  while open and lingering repeats of consumed keys after closure.
-- The native window is intended to be click-through, non-activating, and above
-  normal windows/full-screen apps and across Spaces. Do not claim those
-  physical properties are verified without live testing.
+The stable, documented flow is **Standard** mode:
 
-The macOS backend in `src/platform/macos.rs` implements the CoreGraphics and
-AppKit side, but live keyboard, pointer, multi-display, focus and Spaces
-validation is pending. Windows and Linux must keep compiling through
-`src/platform/stub.rs`, an unsupported stub without native input; their real
-backends are future work.
+- Tapping the configured grid modifier alone (default `Right Command`) opens
+  the full-display grid for the pointer's display; tapping it again closes
+  the grid. **Enabled** must be on. `Esc` dismisses without acting.
+- Geometry is shared with `grid.rs`: ten column keys `A S D F G H J K L ;`
+  across the display and thirty row keys from `Q W E R T Y U I O P` through
+  `A S D F G H J K L ;` and `Z X C V B N M , . /`. The selected cell shows a
+  three-row × ten-column subgrid using the same physical QWERTY keys.
+- Input is **column → row → subcell**. In Standard mode a third key `G`
+  immediately left-clicks and `H` immediately right-clicks. Any other valid
+  third key highlights an action-ready subcell and waits for a fourth key:
+  `G` left, `H` right, `D` double, `T` triple, `M` middle, `B` back, `F`
+  forward. `Space`/`Enter` move to the subcell centre without clicking and
+  only when action-ready. `Backspace` steps back subcell → row → column.
+  Detail belongs in `input.rs`; a backend must not invent a second priority
+  order.
+
+**Quick and Hover are not settled yet.** The settings source and pure policy
+modules are being changed while `macos.rs` is wired up. New pure modules and
+UI text can describe controls that the tap does not yet consume. Do not
+publish Quick/Hover instructions, defaults or validation claims from one of
+those layers alone. Read the current config, settings, state and event tap
+together, then state only what is connected and verified. Old hold-to-move
+Hover behavior is not evidence for the new toggle model, and the old
+Quick modifier-only release is not evidence of a mouse-button trigger.
+
+No hardware/live validation has been recorded in this repository yet. See
+[Documentation and verification](#documentation-and-verification) for what
+is still unproven.
 
 ## Commands
 
 ```sh
-cargo build                     # debug build
-cargo test                      # unit tests (pure logic, no display needed)
-cargo clippy --all-targets      # keep this warning-free
-cargo fmt                       # formatting
-cargo run --release             # live use; installs a keyboard tap when authorized
-
-# Visual regression: renders every settings page + 6 actual overlay captures
-# (empty, column, subgrid, highlighted, min opacity, max opacity) to PNGs.
-# Never reads or writes the config file and never starts the backend/key tap.
-# For automated checks, run the reviewed build directly into a fresh directory.
 cargo build
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo run --release                 # launches the native path; may install a tap
+
+# Renders 5 settings pages and 6 overlay states without touching config or the tap.
 ./target/debug/k2m --screenshot /tmp/k2m-shots-unique
 
-# Bundle K2M.app (release build, procedural icon, ad-hoc/identity signature)
 scripts/bundle.sh [--install] [--open]
 K2M_SIGN_IDENTITY="Developer ID Application: …" scripts/bundle.sh
 ```
 
-After any UI or overlay change, run the screenshot harness and **look at all
-eleven PNGs**: `settings-general.png`, `settings-appearance.png`,
-`settings-actions.png`, `settings-permissions.png`, `settings-about.png`,
-`overlay-empty.png`, `overlay-column.png`, `overlay-subgrid.png`,
-`overlay-highlighted.png`, `overlay-min-opacity.png`, and
-`overlay-max-opacity.png`. Update the images in `docs/screenshots/` when the
-design changes in a user-visible way. Screenshots are captures of the UI, not
-evidence that a live event tap works.
+`Cargo.toml` declares Rust edition 2024 and `rust-version = "1.95"`. CI
+currently installs Rust 1.100.0 and runs the three checks above. CI is
+compile/unit-test evidence only; its six runner rows do not represent six
+backends. Do not say formatting or tests live-validate macOS input.
+
+The bundle script builds `dist/K2M.app` from the release binary, using the
+Xcode Command Line Tools (`sips`, `iconutil`, `codesign`). It signs ad hoc by
+default unless `K2M_SIGN_IDENTITY` is set. Packaging is not proof of
+Developer ID signing, notarization or a published release. Package version
+0.1.0 is likewise not a release claim.
 
 ## Architecture map
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.rs` | CLI parsing (`--screenshot`, `--export-icon`, `--version`, `--help`), logging, eframe bootstrap, icon. |
-| `src/action.rs` | `Action` enum, key letters, human labels/descriptions. |
-| `src/config.rs` | `Hotkey`, `Accent`, `Config`; serde defaults, `sanitized()`, JSON load/save, `Config::path()`. |
-| `src/grid.rs` | **Pure** geometry: `DisplayRect`, `OverlayLayout`, `overlay_layout(width, height)`, `subcell_rect`/`subcell_center`, `target_point` (display origin plus subcell centre), `cell_center` (test-only helper for whole-cell geometry), `find_display`. |
-| `src/input.rs` | **Pure** state machine: `Sequence` (column, row, subcell), `Key`, `press()` returning `InputResult` (`None`, `Updated`, `Action(Action)`, `Dismiss`, `Rejected(msg)`). Column → row → subcell only highlights; action-ready gating is explicit. No dispatch. |
-| `src/state.rs` | `SharedState` behind `Arc<Mutex<…>>`: config, open overlay session, sequence, feedback, runtime status, cached egui ctx. Helpers `notify`/`notify_after_unlock`. |
-| `src/platform/mod.rs` | Selects and re-exports the target backend; defines the `Shared` handle type. Each backend exports `BACKEND_SUPPORTED`, `BACKEND_NAME`, `OVERLAY_TITLE`, `start`, `accessibility_trusted`, `perform_action`, `configure_overlay_window`, … |
-| `src/platform/macos.rs` | Native backend: session `CGEventTap` on a background run loop, permission prompt/polling, staged input handling and repeat filtering, `CGEvent` pointer movement/click posting, `NSScreen` enumeration, AppKit overlay configuration. Not live-validated. |
-| `src/platform/stub.rs` | Unsupported no-input backend with the same API for non-macOS targets. |
-| `src/theme.rs` | Palette constants, accent colours, font constructors, `setup(ctx)` (fonts + dark style). |
-| `src/overlay.rs` | Full-display `OverlayFrame` renderer `show(ui, &frame) -> bool` and static `preview(painter, rect, config)` using the actual renderer for the settings illustration. |
-| `src/icon.rs` | Procedural 1024px RGBA icon renderer shared by `--export-icon` and the window icon. |
-| `src/ui/mod.rs` | `K2mApp` (`eframe::App`), `Snapshot`, deferred overlay viewport, status refresh, debounced save, screenshot driver. |
-| `src/ui/page.rs` | `Page` enum (General, Appearance, Actions, Permissions, About): nav labels, titles, subtitles, slugs. |
-| `src/ui/settings.rs` | Rail + header + manual-scrolling body, five page functions, helpers (`card`, `setting_toggle`, `keycap`, `badge`, `callout`), static appearance illustration via `overlay::preview`. |
-| `src/ui/widgets.rs` | Custom-painted controls: `toggle`, `segmented`, `swatches`, `slider`, `button`, `nav_item`, `paint_logo`, `paint_keycap`, `paint_icon`. |
+| `src/main.rs` | CLI ( `--screenshot`, `--export-icon`, help/version), logging and eframe bootstrap. |
+| `src/action.rs` | Action definitions and labels. |
+| `src/config.rs` | `Hotkey`, click modes, Quick fields, `Accent`, hover bindings and `Config`; serde defaults, transactional validation, sanitization, JSON load/save and path. |
+| `src/grid.rs` | Pure geometry: `DisplayRect`, layout and subcell geometry, `target_point` including display origin, display lookup. |
+| `src/input.rs` | Pure key state machine. `Sequence` holds column/row/subcell; its return values distinguish update, action, dismissal and asked-to-finish feedback. |
+| `src/hover.rs` | Pure hover bindings: direction parsing, aliases, per-direction and cross-direction validation, reserved `G`/`H`, sanitization. |
+| `src/state.rs` | Shared runtime state behind a mutex: config, overlay session, input, hover activity, status/displays and repaint context. |
+| `src/platform/mod.rs` | Target selection and shared backend boundary. |
+| `src/platform/macos.rs` | macOS event tap, native input dispatch, CoreGraphics events, NSScreen discovery and AppKit overlay configuration. **Not live-validated.** |
+| `src/platform/macos_input.rs` | Pure macOS gesture policy: hardware keycodes for six side-specific modifiers, `ModifierGesture` clean-solo-release detection, and `HoverMotion` direction toggle policy, with tests. |
+| `src/platform/tray.rs` | macOS status-bar/tray setup and the one-shot Open settings request. |
+| `src/platform/stub.rs` | No-input unsupported backend for non-macOS builds; mirrors the platform API. |
+| `src/theme.rs` | Palette, accents, embedded font families and egui style setup. |
+| `src/overlay.rs` | Actual grid renderer and the static settings illustration derived from it. |
+| `src/icon.rs` | Procedural icon shared by export and windowing. |
+| `src/ui/mod.rs` | `K2mApp`, snapshot/status refresh, overlay viewport, debounced save and screenshot driver. |
+| `src/ui/page.rs` | The five pages: General, Appearance, Actions, Permissions, About. |
+| `src/ui/settings.rs` | Page bodies, cards, controls and explanatory copy. |
+| `src/ui/widgets.rs` | Custom-painted buttons, toggles, segmented control, swatches, slider, navigation and logo. |
+| `src/ui/capture.rs` | Screenshot request/ticket state machine, accepted RGBA checks and PNG verification. |
+| `src/ui/` (remaining) | Supporting UI helpers. |
 
-### Invariants and gotchas
+## Invariants and gotchas
 
-- **One layout for drawing and clicking.** The renderer and native backend
-  share `grid::overlay_layout(width, height)` and subcell geometry/target
-  calculations. `subcell_rect` and `subcell_center` are the production renderer/targeting geometry; the test-only `cell_center` describes whole cells, not click targets. Actions target
-  `target_point`, which includes the selected display's origin. Never
-  hard-code target positions or restore the old sidebar parameter; change
-  `grid.rs` and its tests.
-- **Coordinate spaces.** CoreGraphics global rects use a top-left origin with Y
-  down. AppKit window frames use a bottom-left origin anchored to the *primary*
-  display (the `NSScreen` whose frame origin is `(0, 0)`, not `mainScreen`).
-  `configure_overlay_window` flips with the primary screen height and applies
-  the frame with `setFrame_display` so a 1× secondary and a 2× built-in display
-  both get exact coverage. Log lines around `K2M overlay covering display`
-  show CG target and AppKit frame.
-- **Lock discipline.** `SharedState` is behind a mutex. Never call egui
-  (`request_repaint`, `notify`) while holding it: clone `repaint_ctx()` inside,
-  drop the guard, then call `state::notify_after_unlock(ctx)`. The tap callback
-  runs on its own CFRunLoop thread; UI runs on the main thread.
-- **Overlay viewport.** `ui/mod.rs` calls `ctx.show_viewport_deferred` on every
-  frame with `overlay_viewport_id()`. Its callback is replaced each frame, so
-  the session, shared state and config are moved in as captured values. Keep
-  the `ViewportBuilder` constant except `visible`, `position` and
-  `inner_size`; changing other fields recreates the window. The window is
-  located by the title `platform::OVERLAY_TITLE` (`"K2M Overlay"`), which
-  `configure_overlay_window` searches for.
-- **egui 0.38 API.** `eframe::App` uses `fn ui(&mut self, ui: &mut egui::Ui,
-  &mut eframe::Frame)` (not `update`). Styles are set through
-  `ctx.all_styles_mut` / `ctx.set_visuals_of(Theme::Dark, …)` /
-  `ctx.set_theme(ThemePreference::Dark)`. `Frame::new()`, `Margin::same(i8)`,
-  `CornerRadius::same(u8)`. `ColorImage::resolution()` returns `[w, h]`.
-  `Ui::scope_id()` replaced `Ui::id()`.
-- **Settings save path.** Widgets mutate `app.config` and call
-  `app.config_changed(ctx, immediate)`. That sanitises, updates
-  `state.config` immediately (so the running tap sees it), repaints the
-  overlay, and either saves now (`immediate`, toggles/segmented/swatches) or
-  schedules a debounced save (`save_due`, ~300 ms, for slider drags). `on_exit`
-  flushes a pending save. In screenshot mode nothing is saved.
-- **Screenshots.** `ui/capture.rs` owns the batch state machine and
-  `ui/mod.rs` drives it from the root UI pass. Root observations come from
-  `App::ui`; overlay observations come only from the deferred callback with a
-  live overlay session. Two matching, finite geometry/scale observations
-  issue a single ticket, and only that ticket may request
-  `ViewportCommand::Screenshot` for its viewport. Reject stale, duplicate or
-  wrong-token deliveries. A PNG must encode, decode and compare equal to the
-  accepted RGBA callback bytes before the driver advances to the next shot.
-  This confirms delivery and lossless persistence, not the requested page or
-  sequence, visual quality, OS compositing, or real click-through. All
-  accepted images still require human review. Keep the driver's saved
-  opacity restoration and cancellation paths intact.
-- **Fonts.** Inter/JetBrains Mono are embedded from `assets/fonts/` (all
-  six faces) and registered as named families (`"Inter Medium"`,
-  `"Inter SemiBold"`, `"Inter Bold"`, `"Mono Bold"`, …) with `egui-icons` as
-  fallback. Prefer `theme::font_*` helpers over ad-hoc `FontId`s.
-- **No binary artwork in source.** The icon is rendered by `src/icon.rs`.
+### Geometry, focus and the overlay
 
-### macOS implementation notes (`src/platform/macos.rs`)
+- **One layout for drawing and clicking.** Renderer and backend consume
+  `grid::overlay_layout(width, height)` and the same subcell geometry and
+  `target_point`, including the selected display's origin. `subcell_rect` and
+  `subcell_center` are production geometry; the test-only `cell_center`
+  describes whole cells, not click targets. Do not restore the removed
+  sidebar parameter. Change geometry and its tests in `grid.rs`, not a copy
+  in the backend.
+- **Coordinate spaces.** CoreGraphics global rectangles have a top-left Y-down
+  origin. AppKit window frames are bottom-left and anchored to the primary
+  display: the `NSScreen` whose origin is `(0, 0)`, not `mainScreen`.
+  `refresh_displays` flips NSScreen Y against the primary display's height;
+  `configure_overlay_window` applies the AppKit frame with
+  `setFrame_display`. Mixed 1×/2× or off-primary displays remain a live
+  validation target.
+- **Lock discipline.** `SharedState` is behind a mutex. Never call egui while
+  holding it: copy the repaint context, drop the guard, then notify. The event
+  tap runs on its own run-loop thread; UI runs on the main thread. Backend
+  code must not make blocking UI calls inside a tap callback.
+- **Overlay viewport.** `ui/mod.rs` calls `ctx.show_viewport_deferred` every
+  frame. Its callback is replaced each frame, capturing the current session
+  and state. Keep the `ViewportBuilder` constant except `visible`, `position`
+  and `inner_size`; changing other fields recreates the window. Native window
+  lookup uses the title in `platform::OVERLAY_TITLE` (`"K2M Overlay"`).
+- **egui 0.38.** `eframe::App` uses `fn ui(&mut self, ui: &mut egui::Ui,
+  &mut eframe::Frame)`, not `update`. Use `ctx.all_styles_mut`,
+  `ctx.set_visuals_of(Theme::Dark, …)` and
+  `ctx.set_theme(ThemePreference::Dark)`. APIs include `Frame::new()`,
+  `Margin::same(i8)`, `CornerRadius::same(u8)`, `ColorImage::resolution()` and
+  `Ui::scope_id()`.
+- **Painting is not a live proof.** The overlay is intended to be
+  click-through, non-activating and available above normal windows and across
+  Spaces/full-screen apps. Those are required physical checks, not facts
+  established by an egui screenshot.
 
-- `start(shared)` spawns the native backend's permission watcher and tap run
-  loop; screenshot captures do not call it. The watcher checks Accessibility
-  trust, requests access with `AXIsProcessTrustedWithOptions` when needed and
-  installs the tap once granted, retrying on failure. The tap is installed
-  on a named background thread.
-- Tap: `CGEventTap::new(Session, HeadInsertEventTap, Default, …)` observes
-  `KeyDown`, `KeyUp` and `FlagsChanged`. Watchdog code re-enables the tap when
-  macOS disables it. This behavior awaits live verification.
-- Hotkey detection is in `FlagsChanged`: match the configured right-side
-  keycode (`RIGHT_COMMAND` = 54, `RIGHT_OPTION` = 61, `RIGHT_CONTROL` = 62),
-  when enabled, and track the rising/falling edge of the generic modifier
-  flag. It opens using the display under the pointer rather than blindly
-  toggling on every key-down. This checks a right-side keycode and a generic
-  flag, not distinct left/right modifier flags.
-- The tap tracks consumed keycodes until matching key-up. Key-down repeats
-  while open are dropped; lingering repeats of consumed keys after closure
-  are also dropped. Once a sequence is action-ready, direction/button keys
-  are actions: Matrix letters selected the third highlight, an action letter
-  as the third key only highlights, and repeating it acts after highlighting.
-  `Space`/`Enter` only move when action-ready. Direction resolution belongs
-  to `input.rs`; the native layer must not reimplement matrix priority.
-- `handle_key_down` permits an action only when column, row and subcell are
-  staged and the overlay session is consumed. It resolves the exact
-  display/subcell target; `perform_action` only posts the requested pointer
-  event. Input is reset
-  before posting `MouseMoved` at the target and the click down/up pairs at
-  `CGEventTapLocation::HID`. Left/right use `LeftMouse*`/`RightMouse*`;
-  middle/Back/Forward use `OtherMouseDown`/`OtherMouseUp` with
-  `CGMouseButton::Center` and `MOUSE_EVENT_BUTTON_NUMBER` values **2, 3 and 4**.
-  The user-facing names **Back and Forward correspond to mouse buttons 4 and
-  5**, so raw CG button 3 is labeled Back and raw 4 Forward. Double and triple
-  clicks set `MOUSE_EVENT_CLICK_STATE` and repeat the down/up pair. MoveOnly
-  posts movement without a click. Live targeting is not yet validated.
-- Display enumeration lives in `refresh_displays` (NSScreen with Y flip).
-- Keep the stub in sync: any new `platform::` function needs a matching no-op
-  in `stub.rs` (or platform-gated implementation).
+### Input and macOS event handling
 
-## Adding a platform backend
+- Side matters. The six configurable modifiers are left/right Command,
+  Option and Control, identified by hardware keycode; generic CG modifier
+  flags alone do not distinguish sides. Keep side-specific recognition in
+  `macos_input.rs`. `ModifierGesture` records held modifiers/non-modifier
+  keys and fires a configured modifier only after a clean solo release; a
+  chord, intervening key, repeated edge, unseen press or tap gap invalidates
+  the candidate. `reset()` requires all observed keys to be released before
+  another hotkey can fire.
+- A pure gesture module being declared is not proof the live tap calls it.
+  When wiring it, feed `FlagsChanged`, non-modifier key down/up and gap/reset
+  events consistently. Preserve its tests and check the integration path.
+- `HoverMotion` is the new toggle policy: a fresh press on the active
+  direction stops motion, a different direction switches and an idle press
+  starts. It does not disable hover mode itself. Any timer, scroll/motion
+  event source, reset on activation, `Esc` behavior and persisted toggle must
+  be checked in the live handler and Settings together. Old held/repeat
+  16 px steps are not evidence that this policy is wired. Pick one model,
+  implement it in both places and document only that model.
+- Quick click mode needs the same care. Config validation requires a
+  physically same-side modifier/button pair and distinct grid, Quick and
+  hover modifiers. Before documenting a trigger, confirm actual down/up
+  handling, click suppression, third-key behavior and whether the mouse
+  button opens the grid at all. A tooltip/setting description is not proof of
+  dispatch, and legacy comments are not proof of a finished workflow.
+- When a sequence completes, resolve the exact display/subcell target and
+  call `perform_action` only for the requested action. Clear/reset input and
+  pointer event state before posting `MouseMoved` and the down/up pair.
+  Left/right use `LeftMouse*`/`RightMouse*`; middle, Back and Forward use
+  `OtherMouseDown`/`OtherMouseUp` with CoreGraphics button state driven at
+  `CGEventTapLocation::HID`. The internal event's mouse-button number and
+  public button index differ; verify constants against the posting code and
+  tests. Back/Forward are user-facing buttons 4/5. Double/triple clicks set
+  `MOUSE_EVENT_CLICK_STATE`; move-only must not post a click. Repeats and
+  consumed-key key-up restoration need explicit live checks.
+- Keep the stub in sync with any platform API added by `macos.rs` and
+  `platform/mod.rs`: no-op implementations may compile and start, but must not
+  claim native support. `BACKEND_SUPPORTED` controls capability copy.
+- AppKit window/tray calls, Accessibility trust, event-tap enable/disable
+  recovery and tap installation are all native behaviors, not covered by
+  pure tests. The tray is source-only: accessory process with no Dock/menu
+  bar app menu, an `NSStatusItem` titled `Keyboard to Mouse`, and a menu with
+  Open settings and Quit. The Open settings request is one-shot and
+  repaint-driven. None of this is validated yet.
 
-1. Create `src/platform/<os>.rs` implementing the full API used by `mod.rs`,
-   `ui/mod.rs`, `settings.rs` and `main.rs` (see `stub.rs` for the list).
-2. Select it in `src/platform/mod.rs` with `#[cfg(target_os = …)]` and set
-   `BACKEND_SUPPORTED = true`, `BACKEND_NAME`, and the default hotkey (use
-   `Right Alt` on Windows/Linux).
-3. Reuse `grid`, `input`, `state`, `config` untouched; only add tests for new
-   platform-specific maths (DPI/scale conversions) in the backend module.
-4. Update the roadmap/README/Permissions copy where it says “macOS-only”.
+### Settings, configuration and state
 
-## Style & verification checklist
+- Settings widgets mutate `app.config`, then call
+  `config_changed(ctx, immediate)`. It sanitizes, updates shared state so the
+  tap sees the new values, and notifies the overlay. Toggles/segmented
+  controls/swatches save immediately; slider drags use the debounced save
+  (about 300 ms); `on_exit` flushes. A discarded invalid edit must not
+  overwrite the last valid config, and a rejected widget edit must leave
+  only that edit out (transactional), not reset unrelated settings.
+- Do not add a control with no backing field or runtime consumer. The visible
+  Hover enable switch and its config/state wiring are under active change:
+  verify persistence, default and actual backend gating before claiming it
+  works. Similarly, check new control source before copying explanatory copy
+  into docs.
+- Configuration is saved at
+  `~/Library/Application Support/Keyboard to Mouse/config.json`, via a
+  temporary sibling and rename. If that file is absent, `Config::load_path`
+  reads the old `~/Library/Application Support/K2M/config.json`; the next
+  settings edit is written to the new canonical path and the old file is not
+  removed. Malformed/missing JSON falls back to defaults; unknown fields are
+  ignored for compatibility; legacy fields including
+  `show_sidebar` and `bloom` are preserved for round-tripping but do not
+  affect current geometry/painting. Defaults include Right Command grid,
+  Standard mode, Left Command/Left click for Quick, Left Option Hover,
+  `W, Up`/`A, Left`/`S, Down`/`D, Right`, enabled, Ion accent, 0.88 opacity
+  and fade-in enabled. Re-read fields before asserting defaults; new
+  switches can change this list.
+- Opacity is finite and clamped to 0.10–0.96 inclusive (non-finite input
+  becomes the 0.88 default). Hover keys are one ASCII letter
+  (case-insensitive) or a spelled arrow; empty, digits, modifiers and
+  unknown names are invalid, `G`/`H` are reserved and keys must be unique
+  within and across directions. Validation messages and sanitization tests
+  live in `config.rs`/`hover.rs`.
+- Appearance's five accents (Ion, Mint, Ember, Orchid, Rose) style the
+  settings UI and illustrations; overlay column tints stay fixed. The
+  appearance cell illustration is static, not a live keyboard preview.
+  Public copy should not reintroduce sidebar, old bloom or fourth-key-only
+  Standard behavior.
+- Accessibility is checked live by the backend. Launching through Terminal/
+  iTerm/editor may make that process the trusted app; a bundled app is
+  separate. The UI can request trust and open System Settings, but never
+  state it is already granted unless the API reports it, and never promise
+  that a particular launch path or macOS version is approved.
 
-- Run `cargo fmt`, `cargo clippy --all-targets` (must be warning-free) and
-  `cargo test`.
-- New pure logic in `grid.rs`/`input.rs`/`config.rs` should come with unit
-  tests; the input and layout tests encode the product rules above.
-- Live behaviour remains required evidence, not something compilation, unit
-  tests or screenshots establish. When authorized to validate on real
-  displays, check that the overlay opens on the display under the pointer,
-  covers it exactly at each scale, stays click-through/non-activating across
-  Spaces and full-screen apps, that staged input highlights then acts at the
-  matching subcell within that display, `Esc` dismisses, the hotkey/Enable
-  switch behave as documented, and repeats/restoration do not leak keys. Note
-  that while open the native tap consumes mapped global keystrokes.
-- Keep the GPL-3.0-or-later headers/metadata intact; third-party assets need
-  their license recorded (fonts: `assets/fonts/OFL.txt`).
-- Commit messages: short imperative subject (`Add …`, `Fix …`); the repository
-  is licensed GPLv3. Do not commit, push, reset, stash or discard changes
-  merely to make `git status` clean without the user's authorization.
+### Screenshots and assets
+
+- `src/ui/capture.rs` owns a ticket state machine driven by `App::ui` (root)
+  and the deferred callback (overlay). Accept only finite, matching geometry
+  observations; each window/ticket may take only its own screenshot. Reject
+  duplicate, stale or wrong-token callbacks. A PNG must encode, decode and
+  compare equal to accepted RGBA bytes before advancing. Preserve opacity
+  restoration and cancellation on errors.
+- The harness renders settings-general, settings-appearance,
+  settings-actions, settings-permissions, settings-about, overlay-empty,
+  overlay-column, overlay-subgrid, overlay-highlighted, overlay-min-opacity
+  and overlay-max-opacity. It **never reads/writes config or installs an
+  event tap**. Its equality check proves lossless delivery/encoding, not a
+  correct page/ticket sequence, visual quality or OS compositing. Inspect
+  every image after a UI or overlay change.
+- Link only tracked, current screenshots in user docs. Do not embed the stale
+  old captures or untracked output under `docs/screenshots/`; verify the
+  actual paths before adding a Markdown image. Never cite screenshots as
+  evidence that live input works.
+- Inter and JetBrains Mono are embedded from `assets/fonts/` (all six faces),
+  registered as named families in `theme.rs` with egui-icons fallback. Prefer
+  `theme::font_*` helpers. No binary artwork is generated into source; the
+  icon comes from `src/icon.rs`. Keep GPL-3.0-or-later notices/metadata and
+  the font OFL license intact.
+
+## Documentation and verification
+
+- **Naming/support:** Use *Keyboard to Mouse* as the product name and K2M as
+  its abbreviation. Do not rename or nickname the project. Say macOS-only and
+  identify Linux/Windows as unsupported stubs wherever scope is mentioned.
+- **Evidence ladder:** Source reading proves presence, not execution. CI and
+  `cargo test` prove formatting and pure tests compile/pass. `--screenshot`
+  proves the renderer delivered an image (and reduces no live risk). Only a
+  recorded live test on a real Mac with the appropriate Accessibility grant
+  proves hardware behavior. CI matrices and toolchain versions are not live
+  tests; six runners are not six native backends.
+- **Do not copy contradictory UI text into README or docs.** For Quick,
+  Hover and the Hover switch, reconcile Settings copy with config, state and
+  the dispatch handler. If they disagree, report the discrepancy rather than
+  advertising unimplemented behavior. At the time of this rewrite they were
+  actively changing; treat Quick/Hover as work in progress.
+- When authorized to do live validation, record host macOS version and
+  hardware, display arrangement and scales, accessibility status, and exact
+  steps: grid appears on the pointer display, key stages/actions hit that
+  target, all seven click actions and move-only behave as documented,
+  dismissal and Backspace work, enabled/pause gates input, modifier tap does
+  not leak/stick under chords/repeats/gaps, and
+  focus/Spaces/full-screen/click-through behave as intended. Also check menu
+  bar Open settings/Quit and permission transitions. If not performed, say
+  so; do not imply validation from CI.
+- Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+  `cargo test` for every code change. Add pure tests for new policy and
+  geometry. Keep this file's invariants and the user README current when
+  behavior changes.
+- Do not commit, push, reset, stash or discard others' changes without
+  authorization. Preserve concurrent edits; inspect the diff before editing.
+  When asked to commit, use a short imperative subject.

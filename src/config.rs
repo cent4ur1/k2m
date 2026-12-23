@@ -4,38 +4,80 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use crate::hover::HoverBindings;
 
 /// The modifier key that opens the K2M grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[allow(clippy::enum_variant_names)]
 pub enum Hotkey {
+    LeftCommand,
     #[default]
     RightCommand,
+    LeftOption,
     RightOption,
+    LeftControl,
     RightControl,
 }
 
 impl Hotkey {
-    pub const ALL: [Self; 3] = [Self::RightCommand, Self::RightOption, Self::RightControl];
+    pub const ALL: [Self; 6] = [Self::LeftCommand, Self::RightCommand, Self::LeftOption, Self::RightOption, Self::LeftControl, Self::RightControl];
 
     /// Human-readable name used in the settings window and diagnostics.
     pub const fn label(self) -> &'static str {
         match self {
+            Self::LeftCommand => "Left Cmd",
             Self::RightCommand => "Right Cmd",
+            Self::LeftOption => "Left Opt",
             Self::RightOption => "Right Opt",
+            Self::LeftControl => "Left Ctrl",
             Self::RightControl => "Right Ctrl",
         }
     }
 
     pub const fn description(self) -> &'static str {
         match self {
+            Self::LeftCommand => "The left-hand Command key.",
             Self::RightCommand => {
-                "The right-hand Command key. On Windows and Linux the default will be Right Alt."
+                "The right-hand Command key."
             }
-            Self::RightOption => "The right-hand Option (Alt) key.",
+            Self::LeftOption => "The left-hand Option / Alt key.",
+            Self::RightOption => "The right-hand Option / Alt key.",
+            Self::LeftControl => "The left-hand Control key.",
             Self::RightControl => "The right-hand Control key.",
         }
+    }
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::LeftCommand | Self::LeftOption | Self::LeftControl)
+    }
+}
+
+/// How a third grid selection is interpreted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClickMode {
+    /// `G` and `H` click immediately at the third selection. Other matrix keys
+    /// remain staged for fourth-key actions or movement.
+    #[default]
+    Standard,
+    /// The paired quick modifier and click button open the grid; the third
+    /// selection clicks that button immediately. No fourth key is required.
+    Quick,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClickButton {
+    #[default]
+    Left,
+    Right,
+}
+
+impl ClickButton {
+    pub const ALL: [Self; 2] = [Self::Left, Self::Right];
+    pub const fn label(self) -> &'static str {
+        match self { Self::Left => "Left click", Self::Right => "Right click" }
     }
 }
 
@@ -65,12 +107,27 @@ impl Accent {
     }
 }
 
+fn default_hover_enabled() -> bool {
+    true
+}
+
 /// Everything the user can adjust. Unknown or missing fields fall back to the
 /// defaults so a config written by an older or newer build never breaks startup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub hotkey: Hotkey,
+    pub click_mode: ClickMode,
+    /// The chosen Command/Option/Control tap paired with `quick_button`.
+    /// The pair must use one physical side; mixed-side pairs are rejected.
+    pub quick_hotkey: Hotkey,
+    pub quick_button: ClickButton,
+    /// Independent hover hotkey and its directional bindings. Changing a
+    /// click-mode hotkey never disables hover.
+    pub hover_hotkey: Hotkey,
+    pub hover_bindings: HoverBindings,
+    #[serde(default = "default_hover_enabled")]
+    pub hover_enabled: bool,
     pub enabled: bool,
     pub accent: Accent,
     /// Opacity of the overlay's tinted backdrop, 0.10–0.96 (inclusive).
@@ -89,6 +146,12 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             hotkey: Hotkey::RightCommand,
+            click_mode: ClickMode::Standard,
+            quick_hotkey: Hotkey::LeftCommand,
+            quick_button: ClickButton::Left,
+            hover_hotkey: Hotkey::LeftOption,
+            hover_bindings: HoverBindings::default(),
+            hover_enabled: true,
             enabled: true,
             accent: Accent::Ion,
             scrim_opacity: 0.88,
@@ -100,15 +163,35 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Where the settings file lives for the current user.
+    /// Where new settings are saved. Existing K2M preferences are read from
+    /// the legacy location on first launch and written here on the next change.
     pub fn path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "", "K2M")
+        Self::path_for("Keyboard to Mouse")
+    }
+
+    fn path_for(app_name: &str) -> Option<PathBuf> {
+        directories::ProjectDirs::from("", "", app_name)
             .map(|dirs| dirs.config_dir().join("config.json"))
+    }
+
+    fn load_path() -> Option<PathBuf> {
+        Self::select_load_path(Self::path(), Self::path_for("K2M"), |path| path.exists())
+    }
+
+    fn select_load_path(
+        current: Option<PathBuf>,
+        legacy: Option<PathBuf>,
+        exists: impl Fn(&std::path::Path) -> bool,
+    ) -> Option<PathBuf> {
+        if current.as_ref().is_some_and(|path| exists(path)) {
+            return current;
+        }
+        legacy.filter(|path| exists(path)).or(current)
     }
 
     /// Load the config, falling back to defaults when it is missing or corrupt.
     pub fn load() -> Self {
-        let Some(path) = Self::path() else {
+        let Some(path) = Self::load_path() else {
             return Self::default();
         };
         let Ok(raw) = fs::read_to_string(&path) else {
@@ -140,7 +223,39 @@ impl Config {
         Ok(())
     }
 
-    /// Keep values in the ranges the UI promises.
+    /// Validate a settings edit without silently rewriting it. The caller must
+    /// keep the old configuration if this returns an error.
+    pub fn validate_edit(&self) -> Result<(), String> {
+        if !self.scrim_opacity.is_finite() || !(0.10..=0.96).contains(&self.scrim_opacity) {
+            return Err("Opacity must be between 10% and 96%.".into());
+        }
+        if self.quick_hotkey.is_left() != (self.quick_button == ClickButton::Left) {
+            return Err("Mixed sides are not allowed for Quick click. Pair a left modifier with Left click or a right modifier with Right click.".into());
+        }
+        if self.quick_hotkey == self.hotkey {
+            return Err("Quick click and the grid hotkey must be different modifiers.".into());
+        }
+        if self.hover_hotkey == self.hotkey || self.hover_hotkey == self.quick_hotkey {
+            return Err("Hover mode needs its own modifier, separate from the grid and Quick click.".into());
+        }
+        for direction in crate::hover::HoverDirection::ALL {
+            self.hover_bindings.validate_direction(direction)?;
+        }
+        Ok(())
+    }
+
+    /// Apply one settings transaction. Invalid edits leave every field intact
+    /// so the UI can show the reason next to the control.
+    pub fn apply_checked(&mut self, edit: impl FnOnce(&mut Self)) -> Result<(), String> {
+        let mut candidate = self.clone();
+        edit(&mut candidate);
+        candidate.validate_edit()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Recover values written by an older or malformed file; interactive
+    /// edits use `apply_checked` instead.
     pub fn sanitized(mut self) -> Self {
         /// Lowest and highest opacity the overlay may use.
         const MIN_OPACITY: f32 = 0.10;
@@ -149,7 +264,25 @@ impl Config {
             self.scrim_opacity = Self::default().scrim_opacity;
         }
         self.scrim_opacity = self.scrim_opacity.clamp(MIN_OPACITY, MAX_OPACITY);
+        self.quick_hotkey = pair_same_side(self.quick_hotkey, self.quick_button, self.hotkey);
+        self.hover_hotkey = if self.hover_hotkey != self.hotkey && self.hover_hotkey != self.quick_hotkey {
+            self.hover_hotkey
+        } else {
+            Hotkey::ALL.into_iter().find(|h| *h != self.hotkey && *h != self.quick_hotkey).unwrap_or(self.hover_hotkey)
+        };
+        self.hover_bindings = self.hover_bindings.sanitized();
         self
+    }
+}
+
+fn pair_same_side(hotkey: Hotkey, button: ClickButton, staging: Hotkey) -> Hotkey {
+    let desired_left = button == ClickButton::Left;
+    if hotkey.is_left() == desired_left && hotkey != staging {
+        hotkey
+    } else {
+        Hotkey::ALL.into_iter()
+            .find(|candidate| candidate.is_left() == desired_left && *candidate != staging)
+            .expect("every physical side has three modifier choices")
     }
 }
 
@@ -164,6 +297,24 @@ mod tests {
         assert_eq!(config.hotkey, Hotkey::RightCommand);
         assert_eq!(config.accent, Accent::Ion);
         assert!(config.enabled);
+        assert!(config.hover_enabled);
+    }
+
+    #[test]
+    fn hover_enabled_missing_defaults_true_and_explicit_value_round_trips() {
+        let mut value = serde_json::to_value(Config::default()).unwrap();
+        value.as_object_mut().unwrap().remove("hover_enabled");
+        assert!(serde_json::from_value::<Config>(value).unwrap().hover_enabled);
+        for enabled in [false, true] {
+            let config = Config {
+                hover_enabled: enabled,
+                ..Config::default()
+            };
+            let encoded = serde_json::to_string(&config).unwrap();
+            let decoded: Config = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded.hover_enabled, enabled);
+            assert!(decoded.validate_edit().is_ok());
+        }
     }
 
     #[test]
@@ -238,4 +389,89 @@ mod tests {
         assert!(legacy.show_sidebar);
         assert!(legacy.bloom);
     }
+    #[test]
+    fn quick_pairing_rejects_mixed_physical_sides_and_accepts_every_same_side_pair() {
+        for side_left in [true, false] {
+            for hotkey in Hotkey::ALL.into_iter().filter(|h| h.is_left() == side_left) {
+                let button = if side_left { ClickButton::Left } else { ClickButton::Right };
+                let config = Config { hover_hotkey: if side_left { Hotkey::RightOption } else { Hotkey::LeftOption }, hotkey: if side_left { Hotkey::RightCommand } else { Hotkey::LeftCommand }, quick_hotkey: hotkey, quick_button: button, ..Config::default() };
+                assert_eq!(config.validate_edit(), Ok(()), "{hotkey:?} + {button:?}");
+                let opposite = if side_left { ClickButton::Right } else { ClickButton::Left };
+                let bad = Config { quick_button: opposite, ..config };
+                assert!(bad.validate_edit().unwrap_err().contains("Mixed sides"));
+                assert!(bad.clone().sanitized().validate_edit().is_ok());
+            }
+        }
+    }
+    #[test]
+    fn hotkeys_must_be_distinct_and_invalid_edits_preserve_the_configuration() {
+        let original = Config::default();
+        let mut edited = original.clone();
+        assert!(edited.apply_checked(|c| c.hover_hotkey = c.hotkey).is_err());
+        assert_eq!(edited, original);
+        assert!(edited.apply_checked(|c| c.quick_hotkey = c.hotkey).is_err());
+        assert_eq!(edited, original);
+        assert!(edited.apply_checked(|c| c.hover_bindings.up = "G".into()).is_err());
+        assert_eq!(edited, original);
+        assert!(edited.apply_checked(|c| c.scrim_opacity = 0.099).is_err());
+        assert_eq!(edited, original);
+        edited.apply_checked(|c| c.hover_hotkey = Hotkey::RightOption).unwrap();
+        assert_eq!(edited.hover_hotkey, Hotkey::RightOption);
+    }
+    #[test]
+    fn legacy_load_repairs_conflicts_and_new_fields_round_trip() {
+        let old: Config = serde_json::from_str(r#"{"hotkey":"right_option","scrim_opacity":0.4,"show_sidebar":true,"bloom":true}"#).unwrap();
+        assert_eq!(old.click_mode, ClickMode::Standard);
+        assert_eq!(old.hover_hotkey, Hotkey::LeftOption);
+        assert_eq!(old.hover_bindings, HoverBindings::default());
+        let mut all = old;
+        all.click_mode = ClickMode::Quick;
+        all.quick_hotkey = Hotkey::RightControl;
+        all.quick_button = ClickButton::Right;
+        all.hover_bindings.replace_checked(crate::hover::HoverDirection::Up, "I, Up").unwrap();
+        let back: Config = serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
+        assert_eq!(back, all);
+        assert_eq!(back.validate_edit(), Ok(()));
+        let broken = Config { hotkey: Hotkey::LeftCommand, quick_hotkey: Hotkey::LeftCommand, hover_hotkey: Hotkey::LeftCommand, ..Config::default() };
+        let repaired = broken.sanitized();
+        assert_eq!(repaired.validate_edit(), Ok(()));
+        assert_ne!(repaired.hotkey, repaired.quick_hotkey);
+        assert_ne!(repaired.hotkey, repaired.hover_hotkey);
+        assert_ne!(repaired.quick_hotkey, repaired.hover_hotkey);
+    }
+
+    #[test]
+    fn new_config_wins_and_legacy_is_only_a_fallback() {
+        let current = PathBuf::from("/config/Keyboard to Mouse/config.json");
+        let legacy = PathBuf::from("/config/K2M/config.json");
+        let pick = |current_exists, legacy_exists| {
+            Config::select_load_path(
+                Some(current.clone()),
+                Some(legacy.clone()),
+                |path| {
+                    if path == current {
+                        current_exists
+                    } else {
+                        legacy_exists
+                    }
+                },
+            )
+        };
+        // A present new file (including malformed JSON) shadows stale old settings.
+        assert_eq!(pick(true, true), Some(current.clone()));
+        assert_eq!(pick(true, false), Some(current.clone()));
+        assert_eq!(pick(false, true), Some(legacy.clone()));
+        assert_eq!(pick(false, false), Some(current.clone()));
+        assert_eq!(Config::select_load_path(None, None, |_| false), None);
+        assert_eq!(
+            Config::path(),
+            Config::path_for("Keyboard to Mouse")
+        );
+        assert_ne!(
+            Config::path(),
+            Config::path_for("K2M"),
+            "legacy preferences must not share the new save path"
+        );
+    }
+
 }

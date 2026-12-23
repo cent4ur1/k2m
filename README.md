@@ -1,260 +1,223 @@
-# K2M — keyboard two mouse
+# Keyboard to Mouse (K2M)
 
-**A keyboard-driven cursor designed around macOS.** One tap of a modifier
-opens a full-display coordinate grid on the monitor under your pointer. Ten
-columns and thirty rows divide the display into 300 cells; each cell opens a
-3 × 10 subgrid for the final 10 × 30 placement. A highlighted subcell is ready
-for an action, never an accidental click.
+Keyboard to Mouse is a keyboard-driven pointer tool for macOS. A modifier tap
+opens a full-display coordinate grid; a few keystrokes choose a precise spot
+and perform the click you asked for. K2M is the short name used in the
+interface, the bundle (`K2M.app`) and the command-line binary (`k2m`).
 
-![The K2M overlay with column D, row D and subcell G highlighted](docs/screenshots/overlay-highlighted.png)
+> **Current status.** macOS is the only supported platform. Its native
+> CoreGraphics backend is implemented in the source but has **not been
+> validated on live hardware yet**. Linux and Windows are unsupported stubs
+> that compile with no native input. There is no published, signed or
+> notarized release. Quick and Hover controls are being wired up; see
+> [Quick and Hover](#quick-and-hover-work-in-progress).
 
-K2M is small on purpose: quick to open, quick to read, and gone the moment you
-are done. The overlay is intended to stay **click-through** and non-activating,
-above normal windows, full-screen apps and across Spaces. The native macOS
-window configuration and input handling are implemented; live validation is
-still pending.
+## Standard mode
 
-> **Status:** macOS has a native CoreGraphics backend whose keyboard event tap,
-> hotkey, click-through/non-activation and physical target placement have
-> **not been validated on live hardware yet**. The grid, input state machine,
-> settings window and overlay renderer are platform independent. Windows and
-> Linux compile against an unsupported stub with no native input; real
-> backends are on the roadmap.
+**Standard** is the default. It separates choosing a target from clicking it.
 
----
+1. **Open the grid.** Tap `Right Command` on its own (the default hotkey).
+   The grid appears on the display that contains the pointer. Tap that
+   modifier again to close the grid without clicking, or press `Esc` to
+   dismiss it.
+2. **Choose a column.** Press one of `A S D F G H J K L ;`, from left to
+   right.
+3. **Choose a row.** Press one of `Q W E R T Y U I O P A S D F G H J K L ; Z X
+   C V B N M , . /`, from top to bottom. The chosen cell opens a three-row by
+   ten-column subgrid.
+4. **Choose a subcell.** Its keys are the same physical QWERTY rows, from
+   left to right. Input is always **column → row → subcell**. The subgrid
+   letters are the keycaps drawn in that subgrid, not a separate letter
+   alphabet.
+5. **Click, if you asked for one.** In Standard mode the third key can click
+   immediately: `G` is a left click and `H` is a right click. Any other
+   third key highlights the subcell and waits for one of these fourth-key
+   actions:
 
-## How it works
+| Ready-state key | Action |
+| --- | --- |
+| `G` | Left click |
+| `H` | Right click |
+| `D` | Double click |
+| `T` | Triple click |
+| `M` | Middle click |
+| `B` | Back (user-facing mouse button 4) |
+| `F` | Forward (user-facing mouse button 5) |
+| `Space` / `Enter` | Move the pointer to the subcell's centre without clicking |
 
-1. **Summon** — press the enabled hotkey (`Right Cmd` by default) to open the
-   grid on the monitor that contains the pointer. Press it again, or `Esc`, to
-   dismiss without acting.
-2. **Pick a column, then a row** — columns run `A S D F G H J K L ;` left to
-   right; rows run `Q` through `/` top to bottom. The white corner keycaps
-   show each cell's physical pair, such as `A Q` at the top-left and `; /` at
-   the bottom-right.
-3. **Highlight a subcell** — the chosen cell reveals a three-row, ten-column
-   subgrid. Type its physical key to highlight it. This third key only
-   highlights, even when it is an action letter.
-4. **Act once ready** — once a subcell is highlighted, use the fourth-key
-   actions below. Space or Enter moves the pointer to that subcell's centre
-   without clicking; the click actions target the same subcell.
+`Space` and `Enter` only move the pointer when the subcell is action-ready;
+otherwise K2M asks you to finish choosing a column, a row and a subcell.
+`Backspace` steps back through subcell → row → column, then does nothing.
+`Esc` dismisses the grid without acting. Back and Forward are mouse buttons
+4 and 5 to the user; CoreGraphics uses its own lower-numbered internal button
+values.
 
-| Ready-state key | Action                                  |
-| --------------- | --------------------------------------- |
-| `G`             | Left click                             |
-| `H`             | Right click                            |
-| `D`             | Double click                           |
-| `T`             | Triple click                           |
-| `M`             | Middle click                           |
-| `B`             | Back (user-facing mouse button 4)       |
-| `F`             | Forward (user-facing mouse button 5)    |
-| `Space` / `↵`   | Move the pointer only                  |
-| `Backspace`     | Step back: subcell, then row, then column |
-| `Esc`           | Dismiss without acting                 |
+The same physical keys change role by stage: `G` can select a column, `H` a
+row and `D` a subcell before they become actions. In Standard mode an action
+letter used as the other third keys highlights rather than acts. The overlay
+is drawn over the full display with ten column selectors and thirty row
+selectors. It does not provide a drag, scroll or free-movement mode.
 
-The same physical letters change role by stage: `G` can be a column, `H` a row
-and `D` a subcell before it becomes an action. While choosing a subcell, an
-action letter highlights rather than acts; repeating it is a separate fourth
-press. Back and Forward map to raw CoreGraphics buttons 3 and 4, distinct from
-the user-facing mouse buttons 4 and 5.
+The grid renderer, the input state machine and their unit tests cover this
+flow. The native event tap, key-repeat filtering and pointer placement are
+implemented but still require live validation; see
+[Verification and limitations](#verification-and-limitations).
 
-The native backend is designed to ignore key repeats while open and drop
-lingering repeats of keys it consumed after closure, so holding a key does not
-skip highlights or leak into the underlying app. While open it consumes mapped
-keys, including invalid ones; keys the tap ignores still reach other apps.
-These repeat and consumption safeguards await live validation.
+## Quick and Hover (work in progress)
 
-Looking for the settings window? See the [General page](docs/screenshots/settings.png)
-and [Appearance page](docs/screenshots/settings-appearance.png).
+The settings window exposes a **Quick** click mode and **Hover** controls.
+They are **source-only for now**: their native macOS behavior is still under
+active implementation and has not been validated. The current Quick trigger
+and Hover controls are therefore not documented as a supported workflow; use
+Standard mode for the documented interaction above. This section
+will be replaced with concrete, tested instructions once the wiring is
+complete. Settings copy that promises a trigger does not establish that the
+event tap consumes it.
 
-## Features
+## Settings
 
-- **Monitor-aware overlay** — implemented to open on the display under the
-  pointer, sized to that display's resolution and scale. The macOS window
-  configuration is intended to cover the exact display frame at screen-saver
-  level, join all Spaces and full-screen auxiliary contexts, and let clicks
-  through. Live validation of the native window and pointer events is pending.
-- **Polished settings window** with five pages:
-  - **General** — hotkey (`Right Cmd`, `Right Opt`, `Right Ctrl`), master
-    enable switch that pauses the hotkey and prevents opening, a staged
-    quick-start guide, and an “Open grid now” control with the current overlay
-    display, column/row readout and last reported action. The control's
-    intended behavior is click-through without activation; it is disabled
-    while K2M is paused.
-  - **Appearance** — five accent palettes (Ion, Mint, Ember, Orchid, Rose),
-    backdrop opacity from 10% to 96% inclusive, fade-in animation and a static
-    illustration painted by the actual overlay renderer. The illustration
-    shows D / D with subcell `(4, 1)` and does not follow keyboard selection.
-    Accent is settings-only; the overlay uses fixed column tints. The sidebar
-    legend and bloom controls are gone.
-  - **Actions** — click and move actions, the three-step highlight and
-    fourth-key gate, coordinate-key roles and qualified repeat behavior.
-  - **Permissions** — live Accessibility status with buttons to request access
-    or open System Settings, event-tap diagnostics and the detected displays
-    (resolution, scale, main/built-in badges, full-display grid target).
-  - **About** — white corner labels, staged gating, symmetric tints,
-    implementation status/roadmap, licensing and credits.
-- **Overlay design** — a full-display backdrop with mirrored orange to
-  yellow-green and pale-green column tints, a ten-by-thirty-cell grid, white
-  physical-key labels and a three-by-ten subgrid in the chosen cell. No
-  sidebar, decorative chrome, legend, glow or badges.
-- **Persistent preferences** — every change applies immediately and saves to
-  JSON (debounced while dragging sliders, flushed on exit). Writes use a
-  sibling temporary file and rename for atomic replacement.
-- **Bundlable** — `scripts/bundle.sh` produces a signed `K2M.app` with a
-  procedurally rendered icon.
+The settings window has five pages: **General**, **Appearance**, **Actions**,
+**Permissions** and **About**.
 
-## Requirements
-
-- macOS 11 or newer (Apple silicon or Intel).
-- [Accessibility access](#accessibility-permission) for K2M (or for the
-  terminal/editor when running from source).
-- For building: Rust **1.95+** (edition 2024). `scripts/bundle.sh` also needs
-  the Xcode command line tools (`iconutil`, `sips`, `codesign`).
-
-## Build & run
-
-```sh
-# Run straight from source (development build)
-cargo run --release
-
-# Run the test suite
-cargo test
-
-# Build a proper K2M.app in dist/
-scripts/bundle.sh
-
-# Build, copy to /Applications and optionally launch
-scripts/bundle.sh --install --open
-```
-
-`K2M_SIGN_IDENTITY="Developer ID Application: …" scripts/bundle.sh` signs the
-bundle with your own identity. Without it the bundle is signed ad-hoc.
-
-The first time K2M runs, open the **Permissions** page in the app and grant
-Accessibility access.
-
-### Running from a terminal
-
-macOS attributes Accessibility permission to the *responsible* app. When you
-start K2M with `cargo run` (or from an editor), that is your terminal (Terminal,
-iTerm, VS Code, …). Add that app under **System Settings → Privacy & Security →
-Accessibility**, then relaunch K2M. A bundled `K2M.app` only needs to be added
-once.
-
-Rebuilding an ad-hoc-signed `K2M.app` changes its code signature, so macOS may
-ask you to toggle Accessibility off and on again after each rebuild. Signing
-with a stable certificate avoids that.
+- **General** lets you choose the grid modifier, enable or pause K2M, choose
+  Standard or Quick click mode, configure the source-only Quick and Hover
+  controls, read a quick-start guide, and request a grid immediately with
+  **Open grid now**.
+- **Appearance** offers the Ion, Mint, Ember, Orchid and Rose accent colours,
+  a **Backdrop opacity** slider from 10% to 96%, and a **Fade-in animation**
+  switch. Accent colour belongs to settings and illustrations; the overlay's
+  column tints stay fixed. The illustration is a static example of the
+  renderer, not a live preview that follows your keyboard.
+- **Actions** is a reference for the click actions and the keys that trigger
+  them. It does not establish that Quick and Hover are wired to native input.
+- **Permissions** shows the current macOS Accessibility status, actions to
+  request access or open System Settings, event-tap diagnostics, and the
+  discovered displays with their sizes, scales and main/built-in badges.
+- **About** contains project and licensing information.
 
 ### Accessibility permission
 
-K2M uses Accessibility to listen for modifier-only hotkey transitions and
-coordinate/action keys through a session `CGEventTap`, and to post the pointer
-movement and click you asked for. The implementation attempts to re-enable the
-tap after system timeouts. Accessibility status and tap-installation
-diagnostics are surfaced in the app. Whether those events behave correctly
-with a real keyboard, mouse and display is still pending live validation; the
-pure input and geometry rules are covered by unit tests.
+K2M needs macOS Accessibility permission to observe the keyboard and move the
+pointer. Open **System Settings → Privacy & Security → Accessibility** and
+allow the process that launches K2M. macOS attributes that permission to the
+launching process: when running with `cargo run`, approval may therefore
+apply to Terminal, iTerm or your editor; the bundled `K2M.app` is approved
+separately. The settings window explains the current source of trust and
+can open the correct pane.
+
+The source includes the permission request, polling and tap installation
+paths, but granting access and the resulting live keyboard and pointer
+behavior have not been validated in this repository. Never enable
+Accessibility for an app you did not choose to run.
+
+## Build and run
+
+Rust 1.95 or newer is required by the manifest. Only macOS is supported.
+
+```sh
+cargo run --release
+
+# Checks used by CI
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Running from source installs the input tap once macOS grants Accessibility
+permission. The pure logic tests need no display or permission.
+
+To build the application bundle:
+
+```sh
+scripts/bundle.sh              # release binary → dist/K2M.app
+scripts/bundle.sh --install    # also copy the bundle to /Applications
+scripts/bundle.sh --open       # also open the newly built bundle
+```
+
+The script needs the Xcode Command Line Tools (including `codesign`), builds
+a release binary, embeds the icon and fonts and assembles `dist/K2M.app`.
+It signs ad hoc by default; `K2M_SIGN_IDENTITY` can select another identity
+available to `codesign`. Building the bundle is not a notarized release and
+does not establish that the live native behavior works.
 
 ## Command line
 
 ```text
-k2m [OPTIONS]
-
-  --screenshot <DIR>     Render five settings pages and six actual overlay
-                         states to PNGs in DIR, then exit. Never touches your
-                         saved settings. (Also: K2M_SHOT_DIR=<DIR>.)
-  --export-icon <FILE>   Write the 1024×1024 app icon as a PNG and exit.
-  -h, --help             Show help.
-  -V, --version          Show the version.
+k2m [--screenshot <DIR>] [--export-icon <FILE>] [-h | --help] [-V | --version]
 ```
 
-`--screenshot` (or `K2M_SHOT_DIR=<dir>`) is the visual regression harness. It
-steps through the five settings pages and six actual overlay captures: empty,
-column selected, subgrid open, subcell highlighted, minimum backdrop opacity
-and maximum backdrop opacity. It saves PNGs and exits without installing the
-keyboard tap or writing the config file. The settings Appearance illustration
-is a separate, static painting that uses the actual overlay renderer; it is
-not a live pointer or keyboard handle.
+| Option | Purpose |
+| --- | --- |
+| `--screenshot <DIR>` | Render every settings page and six overlay states to PNGs. `K2M_SHOT_DIR` sets the same option. |
+| `--export-icon <FILE>` | Render the procedural application icon to a PNG file. |
+| `-h`, `--help` | Print usage. |
+| `-V`, `--version` | Print the version. |
 
-Output names are never overwritten. Each shot waits for matching viewport
-geometry observations, requests a capture for that viewport only, and checks
-that the saved RGBA pixels round-trip losslessly before advancing. The
-resulting exit status therefore covers the capture protocol and file
-round-trip, not visual correctness. Review every PNG, check viewport sizes and
-alpha as appropriate, and diagnose any renderer or window-configuration
-warnings separately. These captures do not establish OS-level transparency,
-click-through or pointer/keyboard behavior.
+`--screenshot` is a capture harness: it never reads or writes the config file
+and never starts the backend or installs an event tap. Its images are useful
+for reviewing the renderer, not for proving that macOS sees the keyboard or
+that a live click lands at the target. The acceptance checks confirm that
+the captured RGBA data was delivered without loss and encoded into a PNG
+that decodes identically; they do not establish visual quality, OS
+compositing, click-through or real clicks.
 
 ## Configuration
 
-Settings are stored as JSON at:
+Settings are saved to:
 
 ```text
-~/Library/Application Support/K2M/config.json
+~/Library/Application Support/Keyboard to Mouse/config.json
 ```
 
-Missing fields use their defaults; unknown fields are ignored. Malformed JSON
-falls back to the default configuration. Finite backdrop opacity outside the
-inclusive `0.10`–`0.96` range is clamped; a nonfinite value reaching
-sanitization is reset to the default `0.88`. Values inside the range, including
-the old lower bound `0.55`, are preserved. The legacy `show_sidebar` and
-`bloom` fields are still accepted and round-tripped for compatibility, but
-have no visual effect.
+On first launch, if no file exists at the new location, K2M reads the older
+`~/Library/Application Support/K2M/config.json`. The next settings change is
+saved to the new location; the old file is left in place.
 
-## Roadmap
+Use the Settings window to change values. Invalid edits are rejected and do
+not replace the previous valid configuration. Unknown JSON fields are
+ignored and malformed JSON falls back to defaults.
 
-- **macOS physical validation** — verify the event tap, hotkey, click-through,
-  nonactivation, exact display coverage and action targets on real hardware.
-- **Windows** — planned native hooks backend, with `Right Alt` as the planned
-  default hotkey. The current non-macOS stub does not provide input handling.
-- **Linux · X11** — planned XTEST/XInput backend.
-- **Linux · Wayland** — planned research into portal and virtual-input
-  protocols where the compositor allows them.
-- **Free mode, drag & drop and scrolling** — future exploration; not available
-  in this redesign.
+Important defaults:
 
-The grid engine, input state machine, shared state and UI are platform
-independent. Each real backend would adapt physical events to that interface.
+| Setting | Default |
+| --- | --- |
+| Grid hotkey | Right Command |
+| Click mode | Standard |
+| Enabled | On |
+| Accent | Ion |
+| Backdrop opacity | 0.88 |
+| Fade-in animation | On |
 
-## Project layout
+The source also defines fields and validation for the Quick and Hover
+controls. Those definitions are not a tested workflow; see
+[Quick and Hover](#quick-and-hover-work-in-progress).
 
-```text
-src/
-  main.rs            CLI flag parsing, logging, eframe bootstrap
-  action.rs          Action keys, labels and descriptions
-  config.rs          Preferences, serde defaults, sanitising, JSON load/save
-  grid.rs            Shared full-display 10×30 geometry, 3×10 subcells, targets
-  input.rs           Pure column → row → subcell → action state machine
-  state.rs           Shared configuration, overlay session, sequence, feedback, status
-  overlay.rs         Full-display renderer and static settings illustration
-  theme.rs           Colours, fonts, dark style
-  icon.rs            Procedural app icon renderer
-  ui/
-    mod.rs           eframe::App, deferred overlay viewport, autosave, screenshots
-    page.rs          The five settings pages
-    settings.rs      Navigation rail and page content
-    widgets.rs       Custom-painted buttons, toggles, sliders, icons, logo
-  platform/
-    mod.rs           Backend selection and shared result/status types
-    macos.rs         Native CoreGraphics/AppKit backend; live validation pending
-    stub.rs          Unsupported no-input stub for other operating systems
-assets/fonts/        Inter and JetBrains Mono (SIL OFL 1.1)
-packaging/Info.plist Template used by scripts/bundle.sh
-scripts/bundle.sh    Builds and signs dist/K2M.app
-docs/screenshots/    Images used in this README
-```
+## Verification and limitations
 
-See [AGENTS.md](AGENTS.md) for architecture invariants and contributor notes.
+- **No live validation yet.** The macOS backend exists in source, including
+  the CoreGraphics event tap, synthesized mouse events, AppKit overlay and
+  tray setup. Its permission flow, hotkeys, display targeting, click
+  placement, click-through/non-activation, full-screen and Spaces behavior,
+  repeat suppression and key restoration are not verified on live hardware.
+- **CI is build-only evidence.** The workflow runs formatting, Clippy and
+  unit tests on six hosted runners: two macOS, two Linux and two Windows.
+  The Linux and Windows jobs compile the unsupported stub; they do not give
+  those systems a native backend. A green matrix does not validate a
+  keyboard tap, pointer positioning or Accessibility.
+- **No release artifacts.** Version 0.1.0 is the manifest version, not a
+  claim that a downloadable release exists. The repository does not establish
+  Developer ID signing or notarization.
+- **Source-only features need live checks.** The tray menu, opening settings
+  from it, and window behavior across Spaces, full-screen apps and multiple
+  displays are implemented in source and await validation.
 
-## License
+## Contributing and license
 
-K2M is free software: you can redistribute it and/or modify it under the terms
-of the **GNU General Public License v3.0 or later** (GPL-3.0-or-later). See
-[LICENSE](LICENSE) for the full text.
+See [AGENTS.md](AGENTS.md) for the architecture, invariants and verification
+discipline. Keep documented behavior separate from what compilation, unit
+tests or screenshots can prove, and record live validation explicitly.
 
-Copyright © 2026 K2M contributors.
-
-Bundled typefaces: **Inter** © 2016 The Inter Project Authors and **JetBrains
-Mono** © 2020 The JetBrains Mono Project Authors, both licensed under the SIL
-Open Font License 1.1 — see [assets/fonts/OFL.txt](assets/fonts/OFL.txt).
+K2M is copyright © 2026 K2M contributors and licensed under the
+[GNU General Public License v3.0 or later](LICENSE). The embedded Inter and
+JetBrains Mono fonts are licensed under the SIL Open Font License 1.1; see
+[assets/fonts/OFL.txt](assets/fonts/OFL.txt).

@@ -25,8 +25,7 @@ pub enum Icon {
 
 /// Paint the K2M mark: a bright grid tile with one selected cell.
 pub fn paint_logo(painter: &egui::Painter, rect: Rect, accent: Color32, dim: f32) {
-    let radius = CornerRadius::same((rect.width() * 0.28).clamp(5.0, 16.0) as u8);
-    painter.rect_filled(rect, radius, theme::fade(accent, dim));
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::fade(accent, dim));
 
     let inset = rect.width() * 0.22;
     let inner = rect.shrink(inset);
@@ -51,7 +50,7 @@ pub fn paint_logo(painter: &egui::Painter, rect: Rect, accent: Color32, dim: f32
     .shrink(rect.width() * 0.035);
     painter.rect_filled(
         target,
-        CornerRadius::same((rect.width() * 0.06).max(2.0) as u8),
+        CornerRadius::ZERO,
         theme::fade(theme::ON_ACCENT, dim),
     );
 }
@@ -67,12 +66,16 @@ pub fn paint_keycap(
     border: Color32,
     text_color: Color32,
 ) {
-    let radius = CornerRadius::same((rect.height() * 0.24).clamp(4.0, 10.0) as u8);
     // A one-pixel lower lip gives the key a physical, pressable look.
     let lip = Rect::from_min_max(pos2(rect.left(), rect.top() + 1.5), rect.max);
-    painter.rect_filled(lip, radius, theme::black(0.35));
-    painter.rect_filled(rect, radius, fill);
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+    painter.rect_filled(lip, CornerRadius::ZERO, theme::black(0.35));
+    painter.rect_filled(rect, CornerRadius::ZERO, fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -103,18 +106,18 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
         Icon::Sliders => {
             for (y, knob) in [(0.24, 0.36), (0.5, 0.68), (0.76, 0.46)] {
                 line(p(0.12, y), p(0.88, y));
-                painter.circle_filled(p(knob, y), rect.width() * 0.11, theme::BG);
-                painter.circle_stroke(p(knob, y), rect.width() * 0.11, stroke);
+                let handle = Rect::from_center_size(p(knob, y), Vec2::splat(rect.width() * 0.22));
+                painter.rect_filled(handle, CornerRadius::ZERO, theme::BG);
+                painter.rect_stroke(handle, CornerRadius::ZERO, stroke, StrokeKind::Inside);
             }
         }
         Icon::Swatches => {
-            let r = CornerRadius::same((rect.width() * 0.12) as u8);
             for (x, y) in [(0.12, 0.12), (0.55, 0.12), (0.12, 0.55)] {
                 let cell = Rect::from_min_size(p(x, y), Vec2::splat(rect.width() * 0.33));
-                painter.rect_filled(cell, r, color);
+                painter.rect_filled(cell, CornerRadius::ZERO, color);
             }
             let cell = Rect::from_min_size(p(0.55, 0.55), Vec2::splat(rect.width() * 0.33));
-            painter.rect_stroke(cell, r, stroke, StrokeKind::Inside);
+            painter.rect_stroke(cell, CornerRadius::ZERO, stroke, StrokeKind::Inside);
         }
         Icon::Cursor => {
             let points = vec![
@@ -148,13 +151,18 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             ));
         }
         Icon::Info => {
-            painter.circle_stroke(rect.center(), rect.width() * 0.40, stroke);
-            painter.circle_filled(p(0.5, 0.31), rect.width() * 0.06, color);
+            let ring = Rect::from_center_size(rect.center(), Vec2::splat(rect.width() * 0.80));
+            painter.rect_stroke(ring, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+            painter.rect_filled(
+                Rect::from_center_size(p(0.5, 0.31), Vec2::splat(rect.width() * 0.12)),
+                CornerRadius::ZERO,
+                color,
+            );
             line(p(0.5, 0.46), p(0.5, 0.72));
         }
         Icon::Display => {
             let screen = Rect::from_min_max(p(0.08, 0.14), p(0.92, 0.68));
-            painter.rect_stroke(screen, CornerRadius::same(3), stroke, StrokeKind::Inside);
+            painter.rect_stroke(screen, CornerRadius::ZERO, stroke, StrokeKind::Inside);
             line(p(0.5, 0.68), p(0.5, 0.86));
             line(p(0.30, 0.88), p(0.70, 0.88));
         }
@@ -170,7 +178,11 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 stroke,
             ));
             line(p(0.5, 0.38), p(0.5, 0.62));
-            painter.circle_filled(p(0.5, 0.75), rect.width() * 0.045, color);
+            painter.rect_filled(
+                Rect::from_center_size(p(0.5, 0.75), Vec2::splat(rect.width() * 0.09)),
+                CornerRadius::ZERO,
+                color,
+            );
         }
     }
 }
@@ -179,7 +191,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
 // Interactive widgets
 // ---------------------------------------------------------------------------
 
-/// An iOS-style switch. Returns the response; clicking flips `on`.
+/// A square switch. Returns the response; clicking flips `on`.
 pub fn toggle(ui: &mut Ui, on: &mut bool, accent: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -188,22 +200,26 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, accent: Color32) -> Response {
         .animate_bool_with_time(response.id.with("k2m-toggle"), *on, 0.14);
     let painter = ui.painter();
     let track = theme::mix(theme::SURFACE_HOVER, accent, t);
-    painter.rect_filled(rect, CornerRadius::same(13), track);
+    painter.rect_filled(rect, CornerRadius::ZERO, track);
     let knob_radius = 9.0;
     let knob_x = egui::lerp((rect.left() + 13.0)..=(rect.right() - 13.0), t);
-    painter.circle_filled(
-        pos2(knob_x, rect.center().y + 1.2),
-        knob_radius,
+    let knob = Rect::from_center_size(
+        pos2(knob_x, rect.center().y),
+        Vec2::splat(knob_radius * 2.0),
+    );
+    painter.rect_filled(
+        knob.translate(vec2(0.0, 1.2)),
+        CornerRadius::ZERO,
         theme::black(0.28),
     );
-    painter.circle_filled(pos2(knob_x, rect.center().y), knob_radius, Color32::WHITE);
+    painter.rect_filled(knob, CornerRadius::ZERO, Color32::WHITE);
     if response.clicked() {
         *on = !*on;
     }
     response
 }
 
-/// A pill-shaped segmented selector. Returns true if the selection changed.
+/// A square segmented selector. Returns true if the selection changed.
 pub fn segmented(
     ui: &mut Ui,
     id_salt: &str,
@@ -214,10 +230,10 @@ pub fn segmented(
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 44.0), Sense::hover());
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, CornerRadius::same(12), theme::SURFACE_RAISED);
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::SURFACE_RAISED);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(12),
+        CornerRadius::ZERO,
         Stroke::new(1.0, theme::BORDER_SOFT),
         StrokeKind::Inside,
     );
@@ -249,7 +265,7 @@ pub fn segmented(
         } else {
             Color32::TRANSPARENT
         };
-        painter.rect_filled(seg_rect, CornerRadius::same(9), fill);
+        painter.rect_filled(seg_rect, CornerRadius::ZERO, fill);
         let text_color = if is_selected {
             theme::ON_ACCENT
         } else if hover {
@@ -295,11 +311,25 @@ pub fn swatches(ui: &mut Ui, selected: &mut Accent, accent: Color32) -> bool {
         let is_selected = *selected == option;
 
         if is_selected {
-            painter.circle_stroke(center, 17.0, Stroke::new(2.0, color));
+            painter.rect_stroke(
+                Rect::from_center_size(center, Vec2::splat(34.0)),
+                CornerRadius::ZERO,
+                Stroke::new(2.0, color),
+                StrokeKind::Inside,
+            );
         } else if response.hovered() {
-            painter.circle_stroke(center, 17.0, Stroke::new(1.5, theme::white(0.22)));
+            painter.rect_stroke(
+                Rect::from_center_size(center, Vec2::splat(34.0)),
+                CornerRadius::ZERO,
+                Stroke::new(1.5, theme::white(0.22)),
+                StrokeKind::Inside,
+            );
         }
-        painter.circle_filled(center, 12.0, color);
+        painter.rect_filled(
+            Rect::from_center_size(center, Vec2::splat(24.0)),
+            CornerRadius::ZERO,
+            color,
+        );
         if is_selected {
             paint_icon(
                 &painter,
@@ -334,6 +364,16 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, accent: 
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.5, theme::TEXT_SECONDARY);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, theme::TEXT);
         visuals.widgets.active.fg_stroke = Stroke::new(1.5, theme::TEXT);
+        visuals.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 1.0 };
+        for widget in [
+            &mut visuals.widgets.noninteractive,
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            widget.corner_radius = CornerRadius::ZERO;
+        }
         ui.set_visuals(visuals);
         let response = ui.add(
             egui::Slider::new(value, range)
@@ -446,8 +486,8 @@ pub fn button(
         ),
     };
 
-    painter.rect_filled(rect, CornerRadius::same(10), fill);
-    painter.rect_stroke(rect, CornerRadius::same(10), stroke, StrokeKind::Inside);
+    painter.rect_filled(rect, CornerRadius::ZERO, fill);
+    painter.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -472,14 +512,10 @@ pub fn nav_item(
     let painter = ui.painter();
 
     if selected {
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(10),
-            theme::with_alpha(accent, 0.13),
-        );
+        painter.rect_filled(rect, CornerRadius::ZERO, theme::with_alpha(accent, 0.13));
         painter.rect_stroke(
             rect,
-            CornerRadius::same(10),
+            CornerRadius::ZERO,
             Stroke::new(1.0, theme::with_alpha(accent, 0.25)),
             StrokeKind::Inside,
         );
@@ -487,9 +523,9 @@ pub fn nav_item(
             pos2(rect.left(), rect.top() + 10.0),
             vec2(3.0, rect.height() - 20.0),
         );
-        painter.rect_filled(bar, CornerRadius::same(2), accent);
+        painter.rect_filled(bar, CornerRadius::ZERO, accent);
     } else if response.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(10), theme::white(0.045));
+        painter.rect_filled(rect, CornerRadius::ZERO, theme::white(0.045));
     }
 
     let icon_color = if selected { accent } else { theme::TEXT_MUTED };
@@ -515,7 +551,11 @@ pub fn nav_item(
     );
 
     if let Some(color) = trailing_dot {
-        painter.circle_filled(pos2(rect.right() - 16.0, rect.center().y), 3.5, color);
+        painter.rect_filled(
+            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), Vec2::splat(7.0)),
+            CornerRadius::ZERO,
+            color,
+        );
     }
 
     response

@@ -1,8 +1,8 @@
 //! Platform abstraction.
 //!
-//! macOS is the first fully implemented backend. The settings UI, grid layout
-//! and input state machine are platform independent; Windows, Linux/X11 and
-//! Linux/Wayland backends plug in behind this same interface.
+//! macOS is the only supported native input backend. The settings UI, grid
+//! layout and input state machine are platform independent. Other targets
+//! build an explicitly unsupported, no-input stub behind this same interface.
 
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +12,12 @@ pub type Shared = Arc<Mutex<SharedState>>;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_input;
+#[cfg(target_os = "macos")]
+mod tray;
+#[cfg(target_os = "macos")]
+pub use tray::{install_tray, prepare_native_application, take_open_settings_request};
 #[cfg(target_os = "macos")]
 pub use macos::*;
 

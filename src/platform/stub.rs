@@ -1,7 +1,7 @@
-//! Placeholder backend for operating systems whose input layer is not built yet.
+//! Explicitly unsupported, no-input backend for non-macOS targets.
 //!
-//! The settings GUI remains usable so the project compiles and runs on macOS,
-//! Windows and Linux while the native input backends are developed.
+//! These builds provide a UI preview only. Keyboard capture, pointer actions,
+//! hover and Quick click are unavailable until a native backend exists.
 
 use super::Shared;
 use crate::action::Action;
@@ -9,7 +9,7 @@ use crate::grid::DisplayRect;
 use crate::state::DisplayInfo;
 
 pub const BACKEND_SUPPORTED: bool = false;
-pub const BACKEND_NAME: &str = "Not implemented for this OS yet";
+pub const BACKEND_NAME: &str = "Unsupported operating system";
 pub const OVERLAY_TITLE: &str = "K2M Overlay";
 
 pub fn start(shared: Shared) {
@@ -18,7 +18,7 @@ pub fn start(shared: Shared) {
         state.status.tap_installed = false;
         state.status.accessibility = false;
         state.status.tap_error = Some(
-            "The keyboard/mouse backend for this operating system is not implemented yet. macOS is the first supported platform."
+            "Keyboard to Mouse native input is supported on macOS only. This operating system has no input backend."
                 .to_owned(),
         );
         state.repaint_ctx()
@@ -54,7 +54,7 @@ pub fn request_accessibility_prompt() {}
 pub fn open_accessibility_settings() {}
 
 pub fn perform_action(_action: Action, _x: f64, _y: f64) -> Result<(), String> {
-    Err("The input backend for this operating system is not implemented yet.".to_owned())
+    Err("Keyboard to Mouse native input is unavailable on this operating system.".to_owned())
 }
 
 pub fn configure_overlay_window(_visible: bool, _target: Option<crate::grid::DisplayRect>) {}

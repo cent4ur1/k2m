@@ -19,12 +19,12 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     ]
 }
 
-/// Signed distance (in normalized icon units) from `(u, v)` to a rounded box.
-fn sd_round_box(u: f32, v: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
-    let qx = (u - cx).abs() - (hw - r);
-    let qy = (v - cy).abs() - (hh - r);
+/// Signed distance (in normalized icon units) from `(u, v)` to a square-cornered box.
+fn sd_box(u: f32, v: f32, cx: f32, cy: f32, hw: f32, hh: f32) -> f32 {
+    let qx = (u - cx).abs() - hw;
+    let qy = (v - cy).abs() - hh;
     let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    outside + qx.max(qy).min(0.0) - r
+    outside + qx.max(qy).min(0.0)
 }
 
 fn coverage(sd_pixels: f32) -> f32 {
@@ -47,8 +47,8 @@ pub fn render(size: u32) -> Vec<u8> {
             let u = (x as f32 + 0.5) / s;
             let v = (y as f32 + 0.5) / s;
 
-            // Card: rounded square with a little breathing room like macOS icons.
-            let d_card = sd_round_box(u, v, 0.5, 0.5, 0.452, 0.452, 0.205) * s;
+            // Card: square with a little breathing room like macOS icons.
+            let d_card = sd_box(u, v, 0.5, 0.5, 0.452, 0.452) * s;
             let a_card = coverage(d_card);
             if a_card <= 0.0 {
                 continue;
@@ -64,7 +64,7 @@ pub fn render(size: u32) -> Vec<u8> {
             color = mix3(color, [1.0, 1.0, 1.0], sheen);
 
             // Subtle inner rim highlight.
-            let rim = (sd_round_box(u, v, 0.5, 0.5, 0.425, 0.425, 0.185) * s).abs();
+            let rim = (sd_box(u, v, 0.5, 0.5, 0.425, 0.425) * s).abs();
             let rim_a = (1.0 - rim / (s * 0.012)).clamp(0.0, 1.0) * 0.22 * (1.0 - v * 0.6);
             color = mix3(color, [1.0, 1.0, 1.0], rim_a);
 
@@ -72,21 +72,17 @@ pub fn render(size: u32) -> Vec<u8> {
             let line_half = 0.0105;
             let mut line_cov = 0.0f32;
             for c in [0.40f32, 0.60] {
-                let d = sd_round_box(u, v, c, 0.5, line_half, 0.30, line_half) * s;
+                let d = sd_box(u, v, c, 0.5, line_half, 0.30) * s;
                 line_cov = line_cov.max(coverage(d));
             }
             for r in [0.40f32, 0.60] {
-                let d = sd_round_box(u, v, 0.5, r, 0.30, line_half, line_half) * s;
+                let d = sd_box(u, v, 0.5, r, 0.30, line_half) * s;
                 line_cov = line_cov.max(coverage(d));
             }
             color = mix3(color, [1.0, 1.0, 1.0], line_cov * 0.36);
 
-            // Selected cell (column 3, row 1) with a soft drop shadow.
-            let shadow = sd_round_box(u, v, 0.70, 0.315, 0.082, 0.082, 0.034) * s;
-            let shadow_a = (1.0 - (shadow / (s * 0.045)).clamp(0.0, 1.0)).powf(2.0) * 0.30;
-            color = mix3(color, [0.02, 0.05, 0.16], shadow_a);
-
-            let cell = sd_round_box(u, v, 0.70, 0.30, 0.080, 0.080, 0.032) * s;
+            // Selected cell (column 3, row 1), square and without a shadow.
+            let cell = sd_box(u, v, 0.70, 0.30, 0.080, 0.080) * s;
             let cell_a = coverage(cell);
             color = mix3(color, [1.0, 1.0, 1.0], cell_a * 0.97);
 

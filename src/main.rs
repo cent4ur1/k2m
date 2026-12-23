@@ -1,4 +1,4 @@
-//! K2M — keyboard two mouse.
+//! Keyboard to Mouse.
 //!
 //! A keyboard-driven cursor: one modifier opens a full-display 10 × 30 grid
 //! on the monitor under the pointer. Choose a column, row and subcell, then
@@ -9,6 +9,7 @@
 mod action;
 mod config;
 mod grid;
+mod hover;
 mod icon;
 mod input;
 mod overlay;
@@ -26,7 +27,7 @@ use platform::Shared;
 use state::SharedState;
 
 const HELP: &str = "\
-K2M — keyboard two mouse
+Keyboard to Mouse
 
 USAGE:
     k2m [OPTIONS]
@@ -42,12 +43,15 @@ OPTIONS:
     -h, --help             Show this help.
     -V, --version          Show the version.
 
-The overlay hotkey defaults to Right Command on macOS. Press it to open the
+The overlay hotkey defaults to Right Command on macOS. A clean tap opens the
 grid on the display where the pointer is. Choose a column (A–;), then a row
-(Q–/) to open that cell's 3 × 10 subgrid. A third key only highlights a
-subcell. Once highlighted, G/H click left/right, D/T double/triple click,
-M/B/F middle/Back/Forward click, and Space or Enter moves without clicking.
-Backspace steps back subcell, row, then column. Esc closes without acting.
+(Q–/) to open that cell's 3 × 10 subgrid. Standard mode highlights a subcell
+on the third key; G/H click, D/T double/triple click, M/B/F middle/Back/Forward
+click, and Space or Enter moves without clicking. Quick mode opens from its
+paired modifier and mouse button, then clicks with that button on any valid
+third key. Backspace steps back; Esc closes without acting. Hover mode uses
+its own modifier and direction bindings. macOS only; other targets have no
+native input backend.
 ";
 
 enum Command {
@@ -140,13 +144,17 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
     if !capturing {
         platform::start(shared.clone());
     }
+    #[cfg(target_os = "macos")]
+    platform::prepare_native_application();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("K2M")
-            .with_app_id("K2M")
+            .with_title("Keyboard to Mouse")
+            .with_app_id("keyboard-to-mouse")
             .with_inner_size([1160.0, 800.0])
             .with_min_inner_size([1024.0, 700.0])
+            .with_active(false)
+            .with_taskbar(false)
             .with_icon(Arc::new(icon::window_icon())),
         centered: true,
         persist_window: false,
@@ -156,26 +164,25 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
     let shared_for_app = shared.clone();
     let capture_for_app = capture.clone();
     let native_result = eframe::run_native(
-        "K2M",
+        "Keyboard to Mouse",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "macos")]
+            if !capturing {
+                platform::install_tray(cc.egui_ctx.clone());
+            }
             let app = ui::K2mApp::new(
                 cc,
                 shared_for_app.clone(),
                 config.clone(),
                 capture_for_app.clone(),
             );
-            let shot_for_app = capture_for_app.is_some();
-            // Capture runs stay in the background instead of taking focus.
-            if !shot_for_app {
-                platform::bring_app_to_front();
-            }
             Ok(Box::new(app))
         }),
     );
     let native_error = native_result
         .err()
-        .map(|err| format!("K2M could not start its window: {err}"));
+        .map(|err| format!("Keyboard to Mouse could not start its window: {err}"));
     let capture_error = capture.as_ref().and_then(|capture| {
         let (mut state, poisoned) = match capture.lock() {
             Ok(guard) => (guard, false),
@@ -184,14 +191,14 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
         state.cancel_if_running();
         if poisoned {
             return Some(
-                "K2M screenshot capture lock was poisoned; batch cannot be verified".to_owned(),
+                "Keyboard to Mouse screenshot capture lock was poisoned; batch cannot be verified".to_owned(),
             );
         }
         match state.outcome() {
             Some(Ok(())) => None,
             Some(Err(err)) => Some(err.clone()),
             None => {
-                Some("K2M screenshot batch ended without a successful capture outcome".to_owned())
+                Some("Keyboard to Mouse screenshot batch ended without a successful capture outcome".to_owned())
             }
         }
     });
@@ -210,7 +217,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
-            println!("k2m {}", env!("CARGO_PKG_VERSION"));
+            println!("Keyboard to Mouse {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Ok(Command::ExportIcon(path)) => match export_icon(&path) {

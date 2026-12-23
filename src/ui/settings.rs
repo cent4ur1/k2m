@@ -11,7 +11,8 @@ use egui::{
 };
 
 use crate::action::Action;
-use crate::config::{Accent, Config, Hotkey};
+use crate::config::{Accent, ClickButton, ClickMode, Config, Hotkey};
+use crate::hover::{HoverBindings, HoverDirection};
 use crate::overlay;
 use crate::platform;
 use crate::theme::{self, accent_color};
@@ -52,18 +53,18 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
     );
     widgets::paint_logo(&painter, logo, accent, 1.0);
     painter.text(
-        pos2(logo.right() + 12.0, logo.top() + 11.0),
+        pos2(logo.right() + 12.0, logo.top() + 6.0),
         Align2::LEFT_CENTER,
-        "K2M",
-        theme::font_bold(20.0),
+        "Keyboard",
+        theme::font_bold(18.0),
         theme::TEXT,
     );
     painter.text(
-        pos2(logo.right() + 12.0, logo.top() + 29.0),
+        pos2(logo.right() + 12.0, logo.top() + 27.0),
         Align2::LEFT_CENTER,
-        "keyboard two mouse",
-        theme::font_regular(11.5),
-        theme::TEXT_MUTED,
+        "to Mouse",
+        theme::font_bold(18.0),
+        theme::TEXT,
     );
 
     // Navigation --------------------------------------------------------------
@@ -117,10 +118,10 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
         pos2(rail.left() + 16.0, rail.bottom() - 60.0 - card_h),
         vec2(card_w, card_h),
     );
-    painter.rect_filled(card, CornerRadius::same(14), theme::SURFACE);
+    painter.rect_filled(card, CornerRadius::ZERO, theme::SURFACE);
     painter.rect_stroke(
         card,
-        CornerRadius::same(14),
+        CornerRadius::ZERO,
         Stroke::new(1.0, theme::BORDER_SOFT),
         StrokeKind::Inside,
     );
@@ -133,11 +134,23 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
             theme::TEXT_MUTED,
         )
     } else if !app.config.enabled {
-        ("K2M is paused", "Turn it on in General", theme::WARNING)
+        (
+            "Keyboard to Mouse",
+            "Turn it on in General",
+            theme::WARNING,
+        )
     } else if snap.accessibility && snap.tap_installed {
-        ("K2M is ready", "Press the hotkey anywhere", theme::SUCCESS)
+        (
+            "Keyboard to Mouse",
+            "Press the hotkey anywhere",
+            theme::SUCCESS,
+        )
     } else if snap.accessibility {
-        ("Starting K2M", "Installing the key listener", accent)
+        (
+            "Keyboard to Mouse",
+            "Starting the key listener",
+            accent,
+        )
     } else {
         (
             "Permission needed",
@@ -150,13 +163,17 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
     let active = color == theme::SUCCESS || color == accent;
     if active {
         let pulse = (time * 2.2).sin() * 0.5 + 0.5;
-        painter.circle_filled(
-            dot_center,
-            7.0 + pulse * 3.0,
+        painter.rect_filled(
+            Rect::from_center_size(dot_center, Vec2::splat((7.0 + pulse * 3.0) * 2.0)),
+            CornerRadius::ZERO,
             theme::with_alpha(color, 0.16 * (1.0 - pulse * 0.6)),
         );
     }
-    painter.circle_filled(dot_center, 4.0, color);
+    painter.rect_filled(
+        Rect::from_center_size(dot_center, Vec2::splat(8.0)),
+        CornerRadius::ZERO,
+        color,
+    );
     painter.text(
         pos2(card.left() + 36.0, dot_center.y),
         Align2::LEFT_CENTER,
@@ -208,9 +225,16 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
     // Footer ------------------------------------------------------------------
     let platform = platform_label();
     painter.text(
-        pos2(rail.left() + 24.0, rail.bottom() - 24.0),
+        pos2(rail.left() + 24.0, rail.bottom() - 40.0),
         Align2::LEFT_CENTER,
-        format!("K2M v{}  \u{00B7}  {platform}", env!("CARGO_PKG_VERSION")),
+        "Keyboard to Mouse",
+        theme::font_regular(11.0),
+        theme::TEXT_FAINT,
+    );
+    painter.text(
+        pos2(rail.left() + 24.0, rail.bottom() - 23.0),
+        Align2::LEFT_CENTER,
+        format!("v{}  \u{00B7}  {platform}", env!("CARGO_PKG_VERSION")),
         theme::font_regular(11.0),
         theme::TEXT_FAINT,
     );
@@ -270,18 +294,18 @@ fn paint_content(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32
         let galley = painter.layout_no_wrap(text.to_owned(), font, accent);
         let w = galley.size().x + 38.0;
         let rect = Rect::from_min_size(pos2(chip_right - w, 42.0), vec2(w, 28.0));
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(14),
-            theme::with_alpha(accent, 0.12),
-        );
+        painter.rect_filled(rect, CornerRadius::ZERO, theme::with_alpha(accent, 0.12));
         painter.rect_stroke(
             rect,
-            CornerRadius::same(14),
+            CornerRadius::ZERO,
             Stroke::new(1.0, theme::with_alpha(accent, 0.35)),
             StrokeKind::Inside,
         );
-        painter.circle_filled(pos2(rect.left() + 15.0, rect.center().y), 3.2, accent);
+        painter.rect_filled(
+            Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), Vec2::splat(6.4)),
+            CornerRadius::ZERO,
+            accent,
+        );
         painter.galley(
             pos2(rect.left() + 25.0, rect.center().y - galley.size().y * 0.5),
             galley,
@@ -325,26 +349,6 @@ fn paint_content(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
     }
-    if app.save_error.is_some() {
-        let galley = painter.layout_no_wrap(
-            "Could not save settings".to_owned(),
-            theme::font_medium(11.5),
-            theme::DANGER,
-        );
-        let w = galley.size().x + 22.0;
-        let rect = Rect::from_min_size(pos2(chip_right - w, 42.0), vec2(w, 28.0));
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(14),
-            theme::with_alpha(theme::DANGER, 0.10),
-        );
-        painter.galley(
-            pos2(rect.left() + 11.0, rect.center().y - galley.size().y * 0.5),
-            galley,
-            theme::DANGER,
-        );
-    }
-
     // Scrolling body ------------------------------------------------------------
     let body = Rect::from_min_max(
         pos2(left, BODY_TOP),
@@ -376,6 +380,13 @@ fn paint_content(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32
             ui.set_clip_rect(body);
             ui.set_width(right - left);
             ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
+            if let Some(error) = app
+                .config_error
+                .clone()
+                .or_else(|| app.save_error.clone())
+            {
+                callout(ui, &error, theme::DANGER, Icon::Warning);
+            }
             match app.page {
                 Page::General => page_general(ui, app, snap),
                 Page::Appearance => page_appearance(ui, app, snap),
@@ -400,12 +411,12 @@ fn paint_content(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32
             pos2(track_x, body.top()),
             pos2(track_x + 4.0, body.bottom()),
         );
-        painter.rect_filled(track, CornerRadius::same(2), theme::white(0.05));
+        painter.rect_filled(track, CornerRadius::ZERO, theme::white(0.05));
         let visible = body.height() / (body.height() + app.max_scroll);
         let thumb_h = (body.height() * visible).max(36.0);
         let thumb_y = body.top() + (app.scroll / app.max_scroll) * (body.height() - thumb_h);
         let thumb = Rect::from_min_size(pos2(track_x, thumb_y), vec2(4.0, thumb_h));
-        painter.rect_filled(thumb, CornerRadius::same(2), theme::white(0.20));
+        painter.rect_filled(thumb, CornerRadius::ZERO, theme::white(0.20));
     }
     // Fade hints at the clipped edges when the page scrolls.
     if app.max_scroll > 0.5 {
@@ -439,7 +450,7 @@ fn card(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(theme::SURFACE)
         .stroke(Stroke::new(1.0, theme::BORDER_SOFT))
-        .corner_radius(16)
+        .corner_radius(CornerRadius::ZERO)
         .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -527,14 +538,14 @@ fn keycap(
     response
 }
 
-/// A small rounded tile holding a vector icon.
+/// A small square tile holding a vector icon.
 fn icon_tile(ui: &mut Ui, icon: Icon, tint: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(11), theme::with_alpha(tint, 0.13));
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::with_alpha(tint, 0.13));
     painter.rect_stroke(
         rect,
-        CornerRadius::same(11),
+        CornerRadius::ZERO,
         Stroke::new(1.0, theme::with_alpha(tint, 0.30)),
         StrokeKind::Inside,
     );
@@ -548,10 +559,10 @@ fn badge(ui: &mut Ui, text: &str, color: Color32) {
     let w = galley.size().x + 22.0;
     let (rect, _) = ui.allocate_exact_size(vec2(w, 24.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(12), theme::with_alpha(color, 0.12));
+    painter.rect_filled(rect, CornerRadius::ZERO, theme::with_alpha(color, 0.12));
     painter.rect_stroke(
         rect,
-        CornerRadius::same(12),
+        CornerRadius::ZERO,
         Stroke::new(1.0, theme::with_alpha(color, 0.32)),
         StrokeKind::Inside,
     );
@@ -570,7 +581,7 @@ fn callout(ui: &mut Ui, text: &str, color: Color32, icon: Icon) {
     Frame::new()
         .fill(theme::with_alpha(color, 0.08))
         .stroke(Stroke::new(1.0, theme::with_alpha(color, 0.22)))
-        .corner_radius(10)
+        .corner_radius(CornerRadius::ZERO)
         .inner_margin(Margin::symmetric(12, 9))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -597,6 +608,117 @@ fn callout(ui: &mut Ui, text: &str, color: Color32, icon: Icon) {
 // General
 // ---------------------------------------------------------------------------
 
+/// Validate a hover edit against every visible draft before committing it.
+/// Invalid text stays in the field for correction and never reaches the live
+/// config, shared state or the save queue.
+fn commit_hover_draft(
+    app: &mut K2mApp,
+    ui: &Ui,
+    direction: HoverDirection,
+    index: usize,
+) {
+    let mut candidate = HoverBindings::default();
+    for (draft_index, candidate_direction) in HoverDirection::ALL.into_iter().enumerate() {
+        candidate.set(
+            candidate_direction,
+            app.hover_binding_drafts[draft_index].clone(),
+        );
+    }
+    if let Err(error) = candidate.replace_checked(direction, &app.hover_binding_drafts[index]) {
+        app.config_error = Some(error);
+        ui.ctx().request_repaint();
+        return;
+    }
+
+    let canonical = candidate.text(direction).to_owned();
+    app.hover_binding_drafts[index] = canonical.clone();
+    if let Err(error) = app.config.apply_checked(|config| {
+        config.hover_bindings.set(direction, canonical);
+    }) {
+        app.config_error = Some(error);
+        ui.ctx().request_repaint();
+    } else {
+        app.config_changed(ui.ctx(), true);
+    }
+}
+
+fn apply_config_edit(app: &mut K2mApp, ui: &Ui, edit: impl FnOnce(&mut Config)) -> bool {
+    if let Err(error) = app.config.apply_checked(edit) {
+        app.config_error = Some(error);
+        ui.ctx().request_repaint();
+        false
+    } else {
+        app.config_changed(ui.ctx(), true);
+        true
+    }
+}
+
+fn physical_hotkey_label(hotkey: Hotkey) -> String {
+    let side = if hotkey.is_left() {
+        "Left side"
+    } else {
+        "Right side"
+    };
+    format!("{side} · {}", hotkey.label())
+}
+
+/// Draw all six physical modifiers as two rows of three. The segmented
+/// control always expands to its whole row, so one six-option row would be
+/// unreadable. Returns the clicked index rather than mutating the config.
+fn physical_hotkey_rows(
+    ui: &mut Ui,
+    id_salt: &str,
+    selected: &mut usize,
+    accent: Color32,
+) -> Option<usize> {
+    let labels: Vec<String> = Hotkey::ALL
+        .iter()
+        .copied()
+        .map(physical_hotkey_label)
+        .collect();
+    let mut clicked = None;
+    let gap = 12.0;
+    for row in 0..2 {
+        let width = ((ui.available_width() - gap) / 3.0).max(1.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap / 2.0;
+            for column in 0..3 {
+                let index = row * 3 + column;
+                ui.allocate_ui_with_layout(
+                    vec2(width, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        let mut marker = usize::from(*selected != index);
+                        if widgets::segmented(
+                            ui,
+                            &format!("{id_salt}-{index}"),
+                            &[labels[index].as_str()],
+                            &mut marker,
+                            accent,
+                        ) {
+                            clicked = Some(index);
+                        }
+                    },
+                );
+            }
+        });
+    }
+    clicked
+}
+
+fn quick_hotkey_on_side(config: &Config, left: bool) -> Hotkey {
+    let candidates = if left {
+        [Hotkey::LeftCommand, Hotkey::LeftOption, Hotkey::LeftControl]
+    } else {
+        [Hotkey::RightCommand, Hotkey::RightOption, Hotkey::RightControl]
+    };
+    candidates
+        .into_iter()
+        .find(|hotkey| *hotkey != config.hotkey && *hotkey != config.hover_hotkey)
+        .unwrap_or(candidates[0])
+}
+
 fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
     let accent = accent_color(app.config.accent);
 
@@ -614,10 +736,9 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             .iter()
             .position(|h| *h == app.config.hotkey)
             .unwrap_or(0);
-        let labels: Vec<&str> = Hotkey::ALL.iter().map(|h| h.label()).collect();
-        if widgets::segmented(ui, "hotkey", &labels, &mut selected, accent) {
-            app.config.hotkey = Hotkey::ALL[selected];
-            app.config_changed(ui.ctx(), true);
+        if let Some(index) = physical_hotkey_rows(ui, "hotkey", &mut selected, accent) {
+            let hotkey = Hotkey::ALL[index];
+            apply_config_edit(app, ui, |config| config.hotkey = hotkey);
         }
         ui.add_space(2.0);
         para(
@@ -627,17 +748,172 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             theme::TEXT_MUTED,
         );
         hairline(ui);
+        let mut enabled = app.config.enabled;
         if setting_toggle(
             ui,
-            "Enable K2M",
+            "Enable Keyboard to Mouse",
             "When off, the hotkey is ignored and the grid stays closed.",
-            &mut app.config.enabled,
+            &mut enabled,
             accent,
         ) {
-            if !app.config.enabled {
-                app.dismiss_overlay();
+            apply_config_edit(app, ui, |config| config.enabled = enabled);
+        }
+    });
+
+    group_label(ui, "CLICK MODE");
+    card(ui, |ui| {
+        let mut mode = usize::from(app.config.click_mode == ClickMode::Quick);
+        if widgets::segmented(ui, "click_mode", &["Standard", "Quick"], &mut mode, accent) {
+            let click_mode = if mode == 0 {
+                ClickMode::Standard
+            } else {
+                ClickMode::Quick
+            };
+            apply_config_edit(app, ui, |config| config.click_mode = click_mode);
+        }
+        para(
+            ui,
+            match app.config.click_mode {
+                ClickMode::Standard => {
+                    "Standard: G left-click / H right-click happen immediately on their third press. Other third keys highlight a subcell and need a fourth key: D double, T triple, M middle, B back, F forward."
+                }
+                ClickMode::Quick => {
+                    "Quick: tap the paired Quick modifier to open the grid. Pick a column, row and subcell; the third selection clicks with the configured button immediately."
+                }
+            },
+            theme::font_regular(12.5),
+            theme::TEXT_MUTED,
+        );
+        if app.config.click_mode == ClickMode::Quick {
+            hairline(ui);
+            para(
+                ui,
+                "Quick modifier",
+                theme::font_medium(13.0),
+                theme::TEXT,
+            );
+            let mut selected = Hotkey::ALL
+                .iter()
+                .position(|hotkey| *hotkey == app.config.quick_hotkey)
+                .unwrap_or(0);
+            if let Some(index) = physical_hotkey_rows(ui, "quick_hotkey", &mut selected, accent) {
+                let quick_hotkey = Hotkey::ALL[index];
+                apply_config_edit(app, ui, |config| {
+                    config.quick_hotkey = quick_hotkey;
+                    config.quick_button = if quick_hotkey.is_left() {
+                        ClickButton::Left
+                    } else {
+                        ClickButton::Right
+                    };
+                });
             }
-            app.config_changed(ui.ctx(), true);
+            ui.add_space(4.0);
+            para(ui, "Quick mouse button", theme::font_medium(13.0), theme::TEXT);
+            let mut button = ClickButton::ALL
+                .iter()
+                .position(|candidate| *candidate == app.config.quick_button)
+                .unwrap_or(0);
+            let button_labels: Vec<&str> =
+                ClickButton::ALL.iter().map(|button| button.label()).collect();
+            if widgets::segmented(
+                ui,
+                "quick_button",
+                &button_labels,
+                &mut button,
+                accent,
+            ) {
+                let quick_button = ClickButton::ALL[button];
+                apply_config_edit(app, ui, |config| {
+                    config.quick_button = quick_button;
+                    let left = quick_button == ClickButton::Left;
+                    if config.quick_hotkey.is_left() != left {
+                        config.quick_hotkey = quick_hotkey_on_side(config, left);
+                    }
+                });
+            }
+            para(
+                ui,
+                format!(
+                    "{} + {}: the Quick modifier and mouse button are paired on the same side. Once the grid is open, the third selection clicks with this button.",
+                    physical_hotkey_label(app.config.quick_hotkey),
+                    app.config.quick_button.label()
+                ),
+                theme::font_regular(12.0),
+                theme::TEXT_MUTED,
+            );
+        }
+    });
+
+    group_label(ui, "HOVER");
+    card(ui, |ui| {
+        let mut hover_enabled = app.config.hover_enabled;
+        if setting_toggle(
+            ui,
+            "Hover",
+            "Tap the Hover modifier to turn Hover on. Tap a direction to move 16 px, or hold it to keep moving; G and H click while Hover is on. Tap the Hover modifier again to stop.",
+            &mut hover_enabled,
+            accent,
+        ) {
+            apply_config_edit(app, ui, |config| config.hover_enabled = hover_enabled);
+        }
+        if app.config.hover_enabled {
+            hairline(ui);
+            para(ui, "Hover modifier", theme::font_medium(13.0), theme::TEXT);
+            let mut selected = Hotkey::ALL
+                .iter()
+                .position(|hotkey| *hotkey == app.config.hover_hotkey)
+                .unwrap_or(0);
+            if let Some(index) = physical_hotkey_rows(ui, "hover_hotkey", &mut selected, accent) {
+                let hover_hotkey = Hotkey::ALL[index];
+                apply_config_edit(app, ui, |config| config.hover_hotkey = hover_hotkey);
+            }
+            ui.add_space(4.0);
+            let gap = 14.0;
+            let column_width = ((ui.available_width() - gap) / 2.0).max(140.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for directions in [
+                    [HoverDirection::Up, HoverDirection::Left],
+                    [HoverDirection::Down, HoverDirection::Right],
+                ] {
+                    ui.allocate_ui_with_layout(
+                        vec2(column_width, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(column_width);
+                            for direction in directions {
+                                para(
+                                    ui,
+                                    direction.label(),
+                                    theme::font_medium(12.5),
+                                    theme::TEXT,
+                                );
+                                let index = HoverDirection::ALL
+                                    .iter()
+                                    .position(|candidate| *candidate == direction)
+                                    .expect("every hover direction has a draft");
+                                let response = ui.add(
+                                    egui::TextEdit::multiline(
+                                        &mut app.hover_binding_drafts[index],
+                                    )
+                                        .id(ui.make_persistent_id((
+                                            "hover_binding",
+                                            direction.label(),
+                                        )))
+                                        .desired_rows(1)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                if response.changed()
+                                    && app.hover_binding_drafts[index]
+                                        != app.config.hover_bindings.text(direction)
+                                {
+                                    commit_hover_draft(app, ui, direction, index);
+                                }
+                            }
+                        },
+                    );
+                }
+            });
         }
     });
 
@@ -651,22 +927,23 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             ),
             (
                 "Narrow with a row, then a subcell",
-                "Rows run Q\u{2013}/ top to bottom. After the row, the chosen cell opens into a 3 \u{00D7} 10 subgrid. Your third key highlights one subcell.",
+                "Rows run Q\u{2013}/ top to bottom. After the row, the chosen cell opens into a 3 \u{00D7} 10 subgrid. Your third key picks one subcell.",
             ),
             (
-                "Act once the subcell is highlighted",
-                "Only then does a fourth key act: G left-click, H right-click, D double, T triple, M middle, B back, F forward. Space or Enter moves to the subcell without clicking. Backspace steps back subcell, row, then column; Esc closes.",
+                "Act after the third selection",
+                "In Standard mode, G left-click and H right-click act immediately on their third press. Other third keys highlight a subcell, then D double, T triple, M middle, B back and F forward act on a fourth press. In Quick mode, the third selection clicks with the configured button immediately. Space or Enter moves to the subcell without clicking. Backspace steps back subcell, row, then column; Esc closes.",
             ),
         ];
         for (index, (title, desc)) in steps.iter().enumerate() {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
                 let painter = ui.painter();
-                painter.circle_filled(rect.center(), 12.0, theme::with_alpha(accent, 0.15));
-                painter.circle_stroke(
-                    rect.center(),
-                    12.0,
+                painter.rect_filled(rect, CornerRadius::ZERO, theme::with_alpha(accent, 0.15));
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::ZERO,
                     Stroke::new(1.0, theme::with_alpha(accent, 0.45)),
+                    StrokeKind::Inside,
                 );
                 painter.text(
                     rect.center(),
@@ -728,7 +1005,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                     let desc = if open {
                         "The grid is open. Press Esc or the hotkey to close it, or use the button."
                     } else if !app.config.enabled {
-                        "K2M is paused. Turn on Enable K2M above to open the grid."
+                        "Keyboard to Mouse is paused. Turn on Enable Keyboard to Mouse above to open the grid."
                     } else {
                         "Open the grid on the display under your pointer. It is intended to stay click-through and non-activating; press Esc to close."
                     };
@@ -756,7 +1033,11 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(8.0, 20.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.2, accent);
+                ui.painter().rect_filled(
+                    Rect::from_center_size(rect.center(), Vec2::splat(6.4)),
+                    CornerRadius::ZERO,
+                    accent,
+                );
                 let display = snap.overlay_display.as_deref().unwrap_or("current display");
                 let coordinate = snap.sequence.coordinate_label();
                 para(
@@ -842,8 +1123,7 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, _snap: &Snapshot) {
         ui.add_space(6.0);
         let mut selected = app.config.accent;
         if widgets::swatches(ui, &mut selected, accent) {
-            app.config.accent = selected;
-            app.config_changed(ui.ctx(), true);
+            apply_config_edit(app, ui, |config| config.accent = selected);
         }
         ui.add_space(2.0);
         let swatch_row = Accent::ALL
@@ -887,18 +1167,25 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, _snap: &Snapshot) {
         ui.add_space(4.0);
         let mut opacity = app.config.scrim_opacity;
         if widgets::slider(ui, &mut opacity, 0.10..=0.96, accent) {
-            app.config.scrim_opacity = opacity;
-            app.config_changed(ui.ctx(), false);
+            if let Err(error) = app.config.apply_checked(|config| {
+                config.scrim_opacity = opacity;
+            }) {
+                app.config_error = Some(error);
+                ui.ctx().request_repaint();
+            } else {
+                app.config_changed(ui.ctx(), false);
+            }
         }
         hairline(ui);
+        let mut animate = app.config.animate;
         if setting_toggle(
             ui,
             "Fade-in animation",
             "Gently fade the backdrop, staging tints and subgrid in when the overlay opens.",
-            &mut app.config.animate,
+            &mut animate,
             accent,
         ) {
-            app.config_changed(ui.ctx(), true);
+            apply_config_edit(app, ui, |config| config.animate = animate);
         }
     });
 
@@ -993,7 +1280,7 @@ fn page_actions(ui: &mut Ui, app: &mut K2mApp) {
             (
                 "A; Q/ G",
                 "Coordinates & actions share keys",
-                "The letters A\u{2013}; choose the column, then Q\u{2013}/ choose the row. A third key highlights its matching subcell; the same action key acts only on a later press once that subcell is highlighted. G and H also serve as column and row keys first.",
+                "The letters A\u{2013}; choose the column, then Q\u{2013}/ choose the row. In Standard mode G left-click and H right-click act immediately on their third press, so they can also serve as a column or row key first. Other third keys highlight a subcell; D double, T triple, M middle, B back and F forward act on a fourth press. In Quick mode, the third selection clicks with the configured button immediately. In Hover mode G and H click.",
             ),
             (
                 "Hold",
@@ -1072,9 +1359,9 @@ fn page_permissions(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                     para(
                         ui,
                         if trusted {
-                            "K2M can watch the hotkey and move the pointer."
+                            "Keyboard to Mouse can watch the hotkey and move the pointer."
                         } else {
-                            "K2M cannot see keys or click until this is on."
+                            "Keyboard to Mouse cannot see keys or click until this is on."
                         },
                         theme::font_regular(12.0),
                         theme::TEXT_MUTED,
@@ -1085,7 +1372,7 @@ fn page_permissions(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         ui.add_space(4.0);
         para(
             ui,
-            "macOS requires every app that listens to global keys or synthesizes mouse events to be approved in Privacy & Security \u{2192} Accessibility. K2M uses it only to detect your hotkey, read the letters you type while the grid is open and perform the action you chose. Nothing is logged or sent anywhere.",
+            "macOS requires every app that listens to global keys or synthesizes mouse events to be approved in Privacy & Security \u{2192} Accessibility. Keyboard to Mouse uses it only to detect your hotkey, read the letters you type while the grid is open and perform the action you chose. Nothing is logged or sent anywhere.",
             theme::font_regular(12.5),
             theme::TEXT_MUTED,
         );
@@ -1141,7 +1428,7 @@ fn page_permissions(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         ui.add_space(4.0);
         callout(
             ui,
-            "Running from a terminal with cargo run? macOS attributes the permission to your terminal app. Add Terminal, iTerm or your editor to the Accessibility list, then relaunch. A bundled K2M.app only needs to be added once.",
+            "Running from a terminal with cargo run? macOS attributes the permission to your terminal app. Add Terminal, iTerm or your editor to the Accessibility list, then relaunch. A bundled Keyboard to Mouse.app only needs to be added once.",
             accent,
             Icon::Info,
         );
@@ -1204,7 +1491,7 @@ fn page_permissions(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         if snap.displays.is_empty() {
             para(
                 ui,
-                "No displays reported yet. K2M refreshes the list every couple of seconds.",
+                "No displays reported yet. Keyboard to Mouse refreshes the list every couple of seconds.",
                 theme::font_regular(12.5),
                 theme::TEXT_MUTED,
             );
@@ -1275,7 +1562,11 @@ fn status_line(ui: &mut Ui, label: &str, value: &str, value_color: Color32) {
         para(ui, label, theme::font_medium(13.0), theme::TEXT);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
-            ui.painter().circle_filled(rect.center(), 3.2, value_color);
+            ui.painter().rect_filled(
+                Rect::from_center_size(rect.center(), Vec2::splat(6.4)),
+                CornerRadius::ZERO,
+                value_color,
+            );
             para(ui, value, theme::font_medium(12.5), theme::TEXT_SECONDARY);
         });
     });
@@ -1297,16 +1588,16 @@ fn page_about(ui: &mut Ui, app: &mut K2mApp) {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 4.0);
-                    para(ui, "K2M", theme::font_bold(26.0), theme::TEXT);
+                    para(ui, "Keyboard to Mouse", theme::font_bold(26.0), theme::TEXT);
                     badge(ui, &format!("v{}", env!("CARGO_PKG_VERSION")), accent);
                 });
-                para(ui, "keyboard two mouse", theme::font_medium(13.0), accent);
+                para(ui, "Point. Click. Without leaving the keyboard.", theme::font_medium(13.0), accent);
             });
         });
         ui.add_space(8.0);
         para(
             ui,
-            "K2M is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid; a third key highlights one subcell, and only then does a fourth key perform an action. The grid stays out of the way: no sidebar, legend, glow or badges.",
+            "Keyboard to Mouse is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid. In Standard mode G and H click on their third press; other third keys highlight a subcell, then act on a fourth press. In Quick mode, the third selection clicks with the configured button immediately. In Hover mode, tap the Hover modifier to turn it on, then tap a direction to move 16 px or hold it to keep moving; tap the Hover modifier again to stop. The grid stays out of the way: no sidebar, legend, glow or badges.",
             theme::font_regular(13.0),
             theme::TEXT_SECONDARY,
         );
@@ -1324,7 +1615,7 @@ fn page_about(ui: &mut Ui, app: &mut K2mApp) {
             (
                 "G",
                 "H",
-                "fourth keys only once highlighted: G left-click, H right-click, D double",
+                "in Standard mode G/H click on the third press; in Quick the third selection clicks with the paired button; other actions need a fourth key",
             ),
             (
                 "Space",

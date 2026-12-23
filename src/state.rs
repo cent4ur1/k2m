@@ -99,6 +99,10 @@ pub struct SharedState {
     pub feedback: Option<Feedback>,
     pub status: RuntimeStatus,
     pub ctx: Option<egui::Context>,
+    /// The paired button that opened this grid in Quick mode, if any.
+    pub quick_click: Option<crate::config::ClickButton>,
+    /// Directional hover is independent from the coordinate overlay session.
+    pub hover_active: bool,
 }
 
 impl SharedState {
@@ -110,6 +114,8 @@ impl SharedState {
             feedback: None,
             status: RuntimeStatus::default(),
             ctx: None,
+            quick_click: None,
+            hover_active: false,
         }
     }
 
@@ -128,6 +134,7 @@ impl SharedState {
         }
         let display = self.display_for_pointer(pointer);
         self.reset_input();
+        self.quick_click = None;
         self.overlay = Some(OverlaySession {
             display,
             opened_at: Instant::now(),
@@ -140,6 +147,10 @@ impl SharedState {
     pub fn dismiss_overlay(&mut self) {
         self.overlay = None;
         self.reset_input();
+    }
+
+    pub fn stop_hover(&mut self) {
+        self.hover_active = false;
     }
 
     pub fn overlay_is_open(&self) -> bool {

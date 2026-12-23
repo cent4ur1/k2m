@@ -254,19 +254,12 @@ pub fn configure_overlay_window(visible: bool, target: Option<DisplayRect>) {
             window.orderFrontRegardless();
         } else {
             OVERLAY_WAS_VISIBLE.store(false, Ordering::SeqCst);
+            // `with_visible(false)` does not hide an already mapped winit
+            // window; explicitly remove it from the window server.
+            window.orderOut(None);
         }
         return;
     }
-}
-
-/// Bring the settings window to the front when launched from a terminal.
-pub fn bring_app_to_front() {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let app = NSApplication::sharedApplication(mtm);
-    #[allow(deprecated)]
-    app.activateIgnoringOtherApps(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -390,7 +383,11 @@ pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 struct LocalTapState {
-    hotkey_down: Cell<bool>,
+    /// Physical modifier edges and whether this press remained a clean tap.
+    modifier_down: std::cell::RefCell<[bool; 6]>,
+    modifier_candidate: std::cell::RefCell<Option<Hotkey>>,
+    modifier_tainted: Cell<bool>,
+    physical_keys: std::cell::RefCell<HashSet<u16>>,
     /// Key codes whose key-down we swallowed and whose key-up we still owe a
     /// swallow for. Prevents a stray key-up (or auto-repeat) leaking into the
     /// app once the overlay closes.
@@ -400,7 +397,10 @@ struct LocalTapState {
 impl LocalTapState {
     fn new() -> Self {
         Self {
-            hotkey_down: Cell::new(false),
+            modifier_down: std::cell::RefCell::new([false; 6]),
+            modifier_candidate: std::cell::RefCell::new(None),
+            modifier_tainted: Cell::new(false),
+            physical_keys: std::cell::RefCell::new(HashSet::new()),
             consumed_keys: RefCell::new(HashSet::new()),
         }
     }
@@ -408,17 +408,21 @@ impl LocalTapState {
 
 fn hotkey_keycode(hotkey: Hotkey) -> u16 {
     match hotkey {
+        // Hardware virtual keycodes for the left-side modifier keys.
+        Hotkey::LeftCommand => 55,
         Hotkey::RightCommand => KeyCode::RIGHT_COMMAND,
+        Hotkey::LeftOption => 58,
         Hotkey::RightOption => KeyCode::RIGHT_OPTION,
+        Hotkey::LeftControl => 59,
         Hotkey::RightControl => KeyCode::RIGHT_CONTROL,
     }
 }
 
 fn hotkey_flag(hotkey: Hotkey) -> CGEventFlags {
     match hotkey {
-        Hotkey::RightCommand => CGEventFlags::CGEventFlagCommand,
-        Hotkey::RightOption => CGEventFlags::CGEventFlagAlternate,
-        Hotkey::RightControl => CGEventFlags::CGEventFlagControl,
+        Hotkey::LeftCommand | Hotkey::RightCommand => CGEventFlags::CGEventFlagCommand,
+        Hotkey::LeftOption | Hotkey::RightOption => CGEventFlags::CGEventFlagAlternate,
+        Hotkey::LeftControl | Hotkey::RightControl => CGEventFlags::CGEventFlagControl,
     }
 }
 
@@ -493,46 +497,116 @@ fn on_event(
 
 fn handle_flags_changed(shared: &Shared, local: &LocalTapState, event: &CGEvent) {
     let keycode = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
-
-    let (hotkey, enabled) = {
-        let state = shared.lock().unwrap();
-        (state.config.hotkey, state.config.enabled)
-    };
-
-    if keycode != hotkey_keycode(hotkey) {
+    let Some(hotkey) = Hotkey::ALL.into_iter().find(|hotkey| hotkey_keycode(*hotkey) == keycode) else {
         return;
-    }
-
+    };
+    let index = Hotkey::ALL.iter().position(|candidate| *candidate == hotkey).unwrap();
     let down = event.get_flags().contains(hotkey_flag(hotkey));
-    let was_down = local.hotkey_down.get();
-
-    if down && !was_down {
-        local.hotkey_down.set(true);
-        if enabled {
-            toggle_overlay(shared);
+    let released = {
+        let mut modifiers = local.modifier_down.borrow_mut();
+        let released = modifiers[index] && !down;
+        modifiers[index] = down;
+        released
+    };
+    if down {
+        let via_other_modifier = Hotkey::ALL.iter().zip(local.modifier_down.borrow().iter())
+            .any(|(candidate, held)| *candidate != hotkey && *held);
+        let tainted = via_other_modifier || !local.physical_keys.borrow().is_empty()
+            || local.modifier_candidate.borrow().is_some();
+        *local.modifier_candidate.borrow_mut() = if tainted { None } else { Some(hotkey) };
+        local.modifier_tainted.set(tainted);
+    } else if released {
+        let candidate = local.modifier_candidate.borrow_mut().take();
+        let clean = !local.modifier_tainted.replace(false);
+        if clean && candidate == Some(hotkey) {
+            let pointer = pointer_location();
+            let ctx = {
+                let mut state = shared.lock().unwrap();
+                if state.config.enabled {
+                    if hotkey == state.config.hover_hotkey {
+                        state.hover_active = !state.hover_active;
+                        if state.hover_active { state.dismiss_overlay(); }
+                    } else if hotkey == state.config.hotkey {
+                        state.stop_hover();
+                        if state.overlay_is_open() { state.dismiss_overlay(); }
+                        else { state.open_overlay_at(pointer, false); }
+                    } else if state.config.click_mode == crate::config::ClickMode::Quick
+                        && hotkey == state.config.quick_hotkey {
+                        let button = state.config.quick_button;
+                        state.stop_hover();
+                        if state.overlay_is_open() { state.dismiss_overlay(); }
+                        else if state.open_overlay_at(pointer, false) {
+                            state.quick_click = Some(button);
+                        }
+                    }
+                }
+                state.repaint_ctx()
+            };
+            notify_after_unlock(ctx);
+        } else if Hotkey::ALL.iter().zip(local.modifier_down.borrow().iter()).any(|(_, held)| *held) {
+            // A clean first modifier followed by another modifier is a chord,
+            // not a tap even after the first modifier is released.
+            local.modifier_tainted.set(true);
+            *local.modifier_candidate.borrow_mut() = None;
         }
-    } else if !down && was_down {
-        local.hotkey_down.set(false);
     }
 }
 
-fn toggle_overlay(shared: &Shared) {
-    let pointer = pointer_location();
-    let ctx = {
-        let mut state = shared.lock().unwrap();
-        if state.overlay_is_open() {
-            state.dismiss_overlay();
-        } else {
-            state.open_overlay_at(pointer, false);
-        }
-        state.repaint_ctx()
+fn hover_key(keycode: u16) -> Option<crate::hover::HoverKey> {
+    Some(match keycode {
+        KeyCode::UP_ARROW => crate::hover::HoverKey::Up,
+        KeyCode::DOWN_ARROW => crate::hover::HoverKey::Down,
+        KeyCode::LEFT_ARROW => crate::hover::HoverKey::Left,
+        KeyCode::RIGHT_ARROW => crate::hover::HoverKey::Right,
+        _ => match map_key(keycode)? { Key::Char(c) if c.is_ascii_alphabetic() => crate::hover::HoverKey::Char(c), _ => return None },
+    })
+}
+
+/// Returns true when hover owns this key (including Esc and click keys).
+fn handle_hover(shared: &Shared, keycode: u16, is_repeat: bool) -> bool {
+    use crate::hover::HoverKey;
+    let Some(key) = hover_key(keycode) else {
+        return keycode == KeyCode::ESCAPE;
     };
-    notify_after_unlock(ctx);
+    let (direction, click, enabled) = {
+        let state = shared.lock().unwrap();
+        (
+            state.hover_active.then(|| state.config.hover_bindings.direction_for(key)).flatten(),
+            if is_repeat { None } else { match key { HoverKey::Char('G') => Some(Action::LeftClick), HoverKey::Char('H') => Some(Action::RightClick), _ => None } },
+            state.config.enabled,
+        )
+    };
+    if direction.is_none() && click.is_none() { return false; }
+    if !enabled { return false; }
+    if let Some(action) = click {
+        if let Some((x, y)) = pointer_location() {
+            if let Err(err) = perform_action(action, x, y) { log::error!("K2M hover {err}"); }
+        }
+    } else if let Some(direction) = direction {
+        if let Some((x, y)) = pointer_location() {
+            let (dx, dy) = direction.vector();
+            // Keep movement within the pointer's display, including displays
+            // whose global CoreGraphics origin is negative.
+            let bounds = shared.lock().unwrap().display_for_pointer(Some((x, y))).rect;
+            let nx = (x + dx * 16.0).clamp(bounds.x, bounds.x + bounds.width - 1.0);
+            let ny = (y + dy * 16.0).clamp(bounds.y, bounds.y + bounds.height - 1.0);
+            if let Err(err) = perform_action(Action::MoveOnly, nx, ny) { log::error!("K2M hover {err}"); }
+        }
+    }
+    true
 }
 
 fn handle_key_down(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> CallbackResult {
     let keycode = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
     let is_repeat = event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
+    if !is_repeat { local.physical_keys.borrow_mut().insert(keycode); }
+    if local.modifier_candidate.borrow().is_some() {
+        local.modifier_tainted.set(true);
+        *local.modifier_candidate.borrow_mut() = None;
+    }
+    if shared.lock().unwrap().hover_active && handle_hover(shared, keycode, is_repeat) {
+        return CallbackResult::Drop;
+    }
 
     let overlay_open = shared.lock().unwrap().overlay_is_open();
     if !overlay_open {
@@ -563,7 +637,8 @@ fn handle_key_down(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> C
             return CallbackResult::Drop;
         }
 
-        match input::press(&mut state.sequence, key) {
+        let (mode, quick_button) = (state.config.click_mode, state.quick_click.unwrap_or(state.config.quick_button));
+        match input::press_for_mode(&mut state.sequence, key, mode, quick_button) {
             InputResult::None => {}
             InputResult::Updated => {
                 state.feedback = None;
@@ -645,6 +720,7 @@ fn handle_key_down(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> C
 
 fn handle_key_up(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> CallbackResult {
     let keycode = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE) as u16;
+    local.physical_keys.borrow_mut().remove(&keycode);
     let overlay_open = shared.lock().unwrap().overlay_is_open();
 
     if overlay_open {

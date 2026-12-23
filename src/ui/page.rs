@@ -35,17 +35,17 @@ impl Page {
             Self::Appearance => "Appearance",
             Self::Actions => "Actions",
             Self::Permissions => "Permissions",
-            Self::About => "About K2M",
+            Self::About => "About Keyboard to Mouse",
         }
     }
 
     pub const fn subtitle(self) -> &'static str {
         match self {
-            Self::General => "Choose how K2M wakes up, and try the grid on this display.",
+            Self::General => "Choose how Keyboard to Mouse wakes up, and try the grid on this display.",
             Self::Appearance => "Tune how the overlay looks without leaving your keyboard.",
             Self::Actions => "One coordinate, then one key. Here is everything you can press.",
             Self::Permissions => {
-                "K2M needs Accessibility access to watch keys and move the pointer."
+                "Keyboard to Mouse needs Accessibility access to watch keys and move the pointer."
             }
             Self::About => "A keyboard-driven pointer that meets you where the cursor already is.",
         }

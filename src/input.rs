@@ -5,6 +5,7 @@
 //! It only ever reports an [`Action`]; it never dispatches one itself.
 
 use crate::action::Action;
+use crate::config::{ClickButton, ClickMode};
 use crate::grid::{COLUMN_KEYS, ROW_KEYS, column_index, row_index, subcell_for_key, subcell_key};
 
 /// A partially or fully entered selection.
@@ -134,6 +135,18 @@ fn key_label(key: char) -> String {
 /// `Backspace` removes the subcell, then the row, then the column, returning
 /// [`InputResult::None`] when there is nothing left to remove.
 pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
+    press_for_mode(sequence, key, ClickMode::Standard, ClickButton::Left)
+}
+
+/// Mode-aware input. Standard clicks immediately on `G` (left) or `H` (right)
+/// as the third selection. Quick clicks with its configured button on any
+/// valid third selection. A fourth key still supports the remaining actions.
+pub fn press_for_mode(
+    sequence: &mut Sequence,
+    key: Key,
+    mode: ClickMode,
+    quick_button: ClickButton,
+) -> InputResult {
     match key {
         Key::Escape => InputResult::Dismiss,
         Key::Backspace => {
@@ -181,7 +194,15 @@ pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
                 match subcell_for_key(upper) {
                     Some((col, row)) => {
                         sequence.subcell = Some((col, row));
-                        InputResult::Updated
+                        match mode {
+                            ClickMode::Quick => InputResult::Action(match quick_button {
+                                ClickButton::Left => Action::LeftClick,
+                                ClickButton::Right => Action::RightClick,
+                            }),
+                            ClickMode::Standard if upper == 'G' => InputResult::Action(Action::LeftClick),
+                            ClickMode::Standard if upper == 'H' => InputResult::Action(Action::RightClick),
+                            ClickMode::Standard => InputResult::Updated,
+                        }
                     }
                     None => InputResult::Rejected(format!(
                         "{} isn't a subcell key. The subgrid reuses the QWERTY rows.",
@@ -247,34 +268,64 @@ mod tests {
     }
 
     #[test]
-    fn third_key_selects_subcell_and_never_dispatches() {
+    fn standard_third_key_clicks_on_g_h_and_other_keys_stage() {
         for key in ROW_KEYS {
-            let mut seq = Sequence::default();
-            assert_eq!(feed(&mut seq, "AQ"), vec![InputResult::Updated; 2]);
-            let (subcolumn, subrow) = subcell_for_key(key).unwrap();
-            assert_eq!(
-                press(&mut seq, Key::Char(key)),
-                InputResult::Updated,
-                "third key {key} only highlights a subcell"
-            );
-            assert_eq!(seq.subcell, Some((subcolumn, subrow)));
-            assert_eq!(seq.subcell_letter(), Some(key));
-            assert!(seq.is_action_ready());
-            assert_eq!(seq.selection_label(), format!("A Q {key}"));
+            for button in ClickButton::ALL {
+                let mut seq = Sequence::default();
+                feed(&mut seq, "AQ");
+                let (subcolumn, subrow) = subcell_for_key(key).unwrap();
+                let expected = match key {
+                    'G' => InputResult::Action(Action::LeftClick),
+                    'H' => InputResult::Action(Action::RightClick),
+                    _ => InputResult::Updated,
+                };
+                assert_eq!(press_for_mode(&mut seq, Key::Char(key), ClickMode::Standard, button), expected);
+                assert_eq!(seq.subcell, Some((subcolumn, subrow)));
+                assert_eq!(seq.subcell_letter(), Some(key));
+                assert!(seq.is_action_ready());
+            }
         }
     }
 
     #[test]
-    fn action_letters_complete_subcell_instead_of_acting() {
+    fn quick_third_key_clicks_every_subcell_with_selected_button() {
+        for key in ROW_KEYS {
+            for button in ClickButton::ALL {
+                let mut seq = Sequence::default();
+                feed(&mut seq, "A/");
+                let (subcolumn, subrow) = subcell_for_key(key).unwrap();
+                let expected = if button == ClickButton::Left { Action::LeftClick } else { Action::RightClick };
+                assert_eq!(press_for_mode(&mut seq, Key::Char(key), ClickMode::Quick, button), InputResult::Action(expected));
+                assert_eq!(seq.subcell, Some((subcolumn, subrow)));
+                assert!(seq.is_action_ready());
+            }
+        }
+    }
+    #[test]
+    fn mode_shortcuts_do_not_override_selection_recovery_or_move() {
+        for mode in [ClickMode::Standard, ClickMode::Quick] {
+            for button in ClickButton::ALL {
+                for key in [Key::Space, Key::Enter, Key::Backspace, Key::Escape] {
+                    let mut staged = Sequence { column: Some(2), row: Some(4), subcell: None };
+                    let got = press_for_mode(&mut staged, key, mode, button);
+                    match key {
+                        Key::Escape => assert_eq!(got, InputResult::Dismiss),
+                        Key::Backspace => assert_eq!((got, staged.subcell, staged.row, staged.column), (InputResult::Updated, None, None, Some(2))),
+                        _ => assert!(matches!(got, InputResult::Rejected(_))),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn action_letters_stage_or_act_according_to_click_mode() {
         for action in Action::CLICKS {
             let key = action.key().chars().next().unwrap();
             let mut seq = Sequence::default();
             feed(&mut seq, "AQ");
-            assert_eq!(
-                press(&mut seq, Key::Char(key)),
-                InputResult::Updated,
-                "{key} chooses its subcell before it can mean {action:?}"
-            );
+            let expected = if matches!(action, Action::LeftClick | Action::RightClick) { InputResult::Action(action) } else { InputResult::Updated };
+            assert_eq!(press(&mut seq, Key::Char(key)), expected);
             assert!(seq.subcell.is_some());
         }
     }
@@ -319,8 +370,9 @@ mod tests {
                 InputResult::Rejected(_)
             ));
             assert_eq!(coordinate, before, "incomplete selection is untouched");
-            // At coordinate stage the key chooses its subcell, not an action.
-            assert_eq!(press(&mut coordinate, Key::Char(key)), InputResult::Updated);
+            let third = press(&mut coordinate, Key::Char(key));
+            assert!(matches!(third, InputResult::Updated | InputResult::Action(_)));
+            assert_eq!(coordinate.subcell, subcell_for_key(key));
             assert!(coordinate.is_action_ready());
 
             // With a subcell chosen, the same key is the action.

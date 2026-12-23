@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use egui::{ViewportBuilder, ViewportCommand, ViewportId};
 
 use crate::config::Config;
+use crate::hover::HoverDirection;
 use crate::input::Sequence;
 use crate::overlay::{self, OverlayFrame};
 use crate::platform::{self, Shared};
@@ -40,11 +41,17 @@ pub struct Snapshot {
 pub struct K2mApp {
     pub(crate) shared: Shared,
     pub(crate) config: Config,
+    /// The last configuration accepted and published to the input thread.
+    pub(crate) last_valid_config: Config,
+    /// Editable hover text, kept separate from the committed bindings so an
+    /// incomplete or invalid draft stays in its field without reaching input.
+    pub(crate) hover_binding_drafts: [String; 4],
     pub(crate) page: Page,
     pub(crate) scroll: f32,
     pub(crate) max_scroll: f32,
     pub(crate) saved_at: Option<Instant>,
     pub(crate) save_error: Option<String>,
+    pub(crate) config_error: Option<String>,
     save_due: Option<Instant>,
     last_refresh: Instant,
     capture: Option<Arc<Mutex<CaptureState>>>,
@@ -80,12 +87,20 @@ impl K2mApp {
 
         Self {
             shared,
+            last_valid_config: config.clone(),
+            hover_binding_drafts: std::array::from_fn(|index| {
+                config
+                    .hover_bindings
+                    .text(HoverDirection::ALL[index])
+                    .to_owned()
+            }),
             config,
             page: Page::General,
             scroll: 0.0,
             max_scroll: 0.0,
             saved_at: None,
             save_error: None,
+            config_error: None,
             save_due: None,
             last_refresh: Instant::now(),
             capture,
@@ -118,12 +133,36 @@ impl K2mApp {
     /// the shared state (so the input thread sees it immediately) and either
     /// saves now or schedules a debounced save.
     pub(crate) fn config_changed(&mut self, ctx: &egui::Context, immediate: bool) {
-        self.config = self.config.clone().sanitized();
+        if let Err(error) = self.config.validate_edit() {
+            log::warn!("Refusing invalid settings edit: {error}");
+            self.config = self.last_valid_config.clone();
+            self.config_error = Some(error);
+            ctx.request_repaint();
+            return;
+        }
+        self.config_error = None;
+        let previous = self.last_valid_config.clone();
+        self.last_valid_config = self.config.clone();
         let ctx_opt = {
             let mut state = self.shared.lock().unwrap();
             state.config = self.config.clone();
-            if !state.config.enabled && state.overlay_is_open() {
+            let enabled_turned_off = previous.enabled && !self.config.enabled;
+            if enabled_turned_off && state.overlay_is_open() {
                 state.dismiss_overlay();
+            }
+            if enabled_turned_off
+                || previous.quick_hotkey != self.config.quick_hotkey
+                || previous.quick_button != self.config.quick_button
+                || previous.click_mode != self.config.click_mode
+            {
+                state.quick_click = None;
+            }
+            if enabled_turned_off
+                || previous.hover_enabled != self.config.hover_enabled
+                || previous.hover_hotkey != self.config.hover_hotkey
+                || previous.hover_bindings != self.config.hover_bindings
+            {
+                state.stop_hover();
             }
             state.repaint_ctx()
         };
@@ -396,6 +435,21 @@ impl eframe::App for K2mApp {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
 
+        #[cfg(target_os = "macos")]
+        if platform::take_open_settings_request() {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        if ctx.viewport_id() == ViewportId::ROOT
+            && ctx.input(|input| input.viewport().close_requested())
+            && self.capture.is_none()
+        {
+            // The close button hides the settings window. Native input remains
+            // alive and the status item is the way back to this window.
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+
         // Keep the shared context fresh (the input thread notifies through it).
         {
             let mut state = self.shared.lock().unwrap();
@@ -519,7 +573,7 @@ impl eframe::App for K2mApp {
         [0.0, 0.0, 0.0, 0.0]
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         if let Some(capture) = &self.capture {
             Self::capture_guard(capture).cancel_if_running();
         } else if self.save_due.is_some() {

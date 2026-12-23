@@ -45,14 +45,16 @@ pub fn accent_color(accent: Accent) -> Color32 {
 
 /// Copy of a colour with a different opacity (input alpha is replaced).
 pub fn with_alpha(color: Color32, alpha: f32) -> Color32 {
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
     let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
 /// Multiply an existing colour's alpha by `factor` (used for fade-in).
 pub fn fade(color: Color32, factor: f32) -> Color32 {
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
     let alpha = (color.a() as f32 * factor.clamp(0.0, 1.0)).round() as u8;
-    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
 /// White at the given opacity.
@@ -69,11 +71,13 @@ pub fn black(alpha: f32) -> Color32 {
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let lerp = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    let a = a.to_srgba_unmultiplied();
+    let b = b.to_srgba_unmultiplied();
     Color32::from_rgba_unmultiplied(
-        lerp(a.r(), b.r()),
-        lerp(a.g(), b.g()),
-        lerp(a.b(), b.b()),
-        lerp(a.a(), b.a()),
+        lerp(a[0], b[0]),
+        lerp(a[1], b[1]),
+        lerp(a[2], b[2]),
+        lerp(a[3], b[3]),
     )
 }
 
@@ -217,11 +221,19 @@ pub fn setup(ctx: &egui::Context) {
     visuals.widgets.active.bg_fill = SURFACE_HOVER;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, accent_color(Accent::Ion));
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-    visuals.popup_shadow = Shadow {
-        offset: [0, 8],
-        blur: 24,
-        spread: 0,
-        color: black(0.45),
-    };
+    visuals.window_shadow = Shadow::NONE;
+    visuals.popup_shadow = Shadow::NONE;
+    visuals.window_corner_radius = egui::CornerRadius::ZERO;
+    visuals.menu_corner_radius = egui::CornerRadius::ZERO;
+    for widget in [
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        widget.corner_radius = egui::CornerRadius::ZERO;
+    }
+    visuals.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 1.0 };
     ctx.set_visuals_of(egui::Theme::Dark, visuals);
 }
