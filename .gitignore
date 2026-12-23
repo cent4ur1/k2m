@@ -1,0 +1,3 @@
+# Build artifacts (Cargo output and the locally bundled K2M.app)
+/target/
+/dist/

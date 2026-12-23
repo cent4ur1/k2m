@@ -1,9 +1,0 @@
-/Users/macintosh/Documents/k2m/target/debug/build/anstyle-parse/086d116df3e82ba4/out/anstyle_parse-086d116df3e82ba4.d: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/params.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/mod.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/definitions.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/table.rs
-
-/Users/macintosh/Documents/k2m/target/debug/build/anstyle-parse/086d116df3e82ba4/out/libanstyle_parse-086d116df3e82ba4.rmeta: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/params.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/mod.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/definitions.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/table.rs
-
-/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/lib.rs:
-/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/params.rs:
-/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/mod.rs:
-/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/definitions.rs:
-/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anstyle-parse-1.0.1/src/state/table.rs:
