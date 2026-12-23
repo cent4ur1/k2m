@@ -166,12 +166,15 @@ impl K2mApp {
             }
             state.repaint_ctx()
         };
-        if self.capturing() {
-            self.save_due = None;
-        } else if immediate {
-            self.flush_save();
-        } else {
-            self.save_due = Some(Instant::now() + Duration::from_millis(300));
+        if !self.capturing() {
+            // The screenshot harness must never write preferences. Keep any
+            // already-pending save intact instead of silently discarding it;
+            // ordinary settings edits cannot run during capture.
+            if immediate {
+                self.flush_save();
+            } else {
+                self.save_due = Some(Instant::now() + Duration::from_millis(300));
+            }
         }
         notify(&ctx_opt);
         ctx.request_repaint();
@@ -322,10 +325,13 @@ impl K2mApp {
     }
 
     fn close_after_shots(&mut self, ctx: &egui::Context, capture: &Arc<Mutex<CaptureState>>) {
-        self.config.scrim_opacity = Self::capture_guard(capture).restore_opacity();
+        // Screenshot opacity is a transient preview. Never route it through
+        // the accepted configuration or its last-valid snapshot.
+        let mut preview_config = self.config.clone();
+        preview_config.scrim_opacity = Self::capture_guard(capture).restore_opacity();
         let ctx_opt = {
             let mut state = self.shared.lock().unwrap_or_else(|err| err.into_inner());
-            state.config = self.config.clone();
+            state.config = preview_config;
             state.dismiss_overlay();
             state.repaint_ctx()
         };
@@ -355,12 +361,13 @@ impl K2mApp {
                 ctx.request_repaint();
             }
             ShotTarget::Overlay(shot) => {
-                self.config.scrim_opacity = shot.opacity;
                 // Platform queries must not run under the shared-state lock.
                 let pointer = platform::pointer_location();
                 let ctx_opt = {
                     let mut state = self.shared.lock().unwrap_or_else(|err| err.into_inner());
-                    state.config = self.config.clone();
+                    let mut preview_config = self.config.clone();
+                    preview_config.scrim_opacity = shot.opacity;
+                    state.config = preview_config;
                     if state.overlay.is_none() {
                         state.open_overlay_at(pointer, false);
                     }

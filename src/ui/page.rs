@@ -41,7 +41,9 @@ impl Page {
 
     pub const fn subtitle(self) -> &'static str {
         match self {
-            Self::General => "Choose how Keyboard to Mouse wakes up, and try the grid on this display.",
+            Self::General => {
+                "Choose how Keyboard to Mouse wakes up, and try the grid on this display."
+            }
             Self::Appearance => "Tune how the overlay looks without leaving your keyboard.",
             Self::Actions => "One coordinate, then one key. Here is everything you can press.",
             Self::Permissions => {
