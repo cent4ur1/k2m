@@ -831,13 +831,14 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                     }
                 });
             }
+            let quick_hint = format!(
+                "{} + {}: the Quick modifier and mouse button are paired on the same side. Once the grid is open, the third selection clicks with this button.",
+                physical_hotkey_label(app.config.quick_hotkey),
+                app.config.quick_button.label()
+            );
             para(
                 ui,
-                format!(
-                    "{} + {}: the Quick modifier and mouse button are paired on the same side. Once the grid is open, the third selection clicks with this button.",
-                    physical_hotkey_label(app.config.quick_hotkey),
-                    app.config.quick_button.label()
-                ),
+                &quick_hint,
                 theme::font_regular(12.0),
                 theme::TEXT_MUTED,
             );
