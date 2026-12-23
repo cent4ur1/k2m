@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// The modifier key that opens the K2M grid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)]
 pub enum Hotkey {
+    #[default]
     RightCommand,
     RightOption,
     RightControl,
@@ -37,16 +39,11 @@ impl Hotkey {
     }
 }
 
-impl Default for Hotkey {
-    fn default() -> Self {
-        Self::RightCommand
-    }
-}
-
 /// Accent colours available for the grid and the settings window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
+    #[default]
     Ion,
     Mint,
     Ember,
@@ -65,12 +62,6 @@ impl Accent {
             Self::Orchid => "Orchid",
             Self::Rose => "Rose",
         }
-    }
-}
-
-impl Default for Accent {
-    fn default() -> Self {
-        Self::Ion
     }
 }
 

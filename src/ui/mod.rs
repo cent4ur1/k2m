@@ -513,10 +513,10 @@ impl eframe::App for K2mApp {
         platform::configure_overlay_window(visible, session.as_ref().map(|s| s.display.rect));
 
         // While the overlay is open, keep the grace period of its fade-in fed.
-        if let Some(session) = &session {
-            if session.opened_at.elapsed() < Duration::from_millis(260) {
-                ctx.request_repaint_after(Duration::from_millis(16));
-            }
+        if let Some(session) = &session
+            && session.opened_at.elapsed() < Duration::from_millis(260)
+        {
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 

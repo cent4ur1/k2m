@@ -531,9 +531,7 @@ pub fn nav_item(
         Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(17.0));
     paint_icon(painter, icon_rect, icon, icon_color, 1.7);
 
-    let text_color = if selected {
-        theme::TEXT
-    } else if response.hovered() {
+    let text_color = if selected || response.hovered() {
         theme::TEXT
     } else {
         theme::TEXT_SECONDARY

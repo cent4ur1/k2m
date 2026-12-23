@@ -160,7 +160,7 @@ pub fn find_display<T>(
     {
         return Some(index);
     }
-    displays.iter().position(|d| is_primary(d)).or(Some(0))
+    displays.iter().position(is_primary).or(Some(0))
 }
 
 #[cfg(test)]

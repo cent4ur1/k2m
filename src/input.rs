@@ -98,9 +98,8 @@ pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
     match key {
         Key::Escape => InputResult::Dismiss,
         Key::Backspace => {
-            if sequence.row.take().is_some() {
-                InputResult::Updated
-            } else if sequence.column.take().is_some() {
+            let stepped_back = sequence.row.take().is_some() || sequence.column.take().is_some();
+            if stepped_back {
                 InputResult::Updated
             } else {
                 InputResult::None
@@ -257,7 +256,7 @@ mod tests {
                 let mut seq = Sequence::default();
                 press(&mut seq, Key::Letter(letter_for_index(col)));
                 press(&mut seq, Key::Letter(letter_for_index(row)));
-                assert_eq!(seq.is_complete(), true);
+                assert!(seq.is_complete());
                 assert_eq!(seq.column, Some(col));
                 assert_eq!(seq.row, Some(row));
             }

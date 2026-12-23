@@ -1,0 +1,14 @@
+/Users/macintosh/Documents/k2m/target/release/build/serde/34253871298192ee/out/serde-34253871298192ee.d: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/integer128.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/mod.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/de.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/ser.rs /Users/macintosh/Documents/k2m/target/release/build/serde/7538c0c49a715335/out/private.rs
+
+/Users/macintosh/Documents/k2m/target/release/build/serde/34253871298192ee/out/libserde-34253871298192ee.rlib: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/integer128.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/mod.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/de.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/ser.rs /Users/macintosh/Documents/k2m/target/release/build/serde/7538c0c49a715335/out/private.rs
+
+/Users/macintosh/Documents/k2m/target/release/build/serde/34253871298192ee/out/libserde-34253871298192ee.rmeta: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/integer128.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/mod.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/de.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/ser.rs /Users/macintosh/Documents/k2m/target/release/build/serde/7538c0c49a715335/out/private.rs
+
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/lib.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/integer128.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/mod.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/de.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.230/src/private/ser.rs:
+/Users/macintosh/Documents/k2m/target/release/build/serde/7538c0c49a715335/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/macintosh/Documents/k2m/target/release/build/serde/7538c0c49a715335/out

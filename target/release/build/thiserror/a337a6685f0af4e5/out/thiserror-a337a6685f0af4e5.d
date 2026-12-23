@@ -1,0 +1,14 @@
+/Users/macintosh/Documents/k2m/target/release/build/thiserror/a337a6685f0af4e5/out/thiserror-a337a6685f0af4e5.d: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/macintosh/Documents/k2m/target/release/build/thiserror/463bd06c93bbacfa/out/private.rs
+
+/Users/macintosh/Documents/k2m/target/release/build/thiserror/a337a6685f0af4e5/out/libthiserror-a337a6685f0af4e5.rlib: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/macintosh/Documents/k2m/target/release/build/thiserror/463bd06c93bbacfa/out/private.rs
+
+/Users/macintosh/Documents/k2m/target/release/build/thiserror/a337a6685f0af4e5/out/libthiserror-a337a6685f0af4e5.rmeta: /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /Users/macintosh/Documents/k2m/target/release/build/thiserror/463bd06c93bbacfa/out/private.rs
+
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/Users/macintosh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/Users/macintosh/Documents/k2m/target/release/build/thiserror/463bd06c93bbacfa/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/macintosh/Documents/k2m/target/release/build/thiserror/463bd06c93bbacfa/out

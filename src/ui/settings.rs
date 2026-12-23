@@ -921,7 +921,7 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 para(
                     ui,
-                    &app.config.hotkey.label(),
+                    app.config.hotkey.label(),
                     theme::font_mono_bold(11.0),
                     theme::TEXT_MUTED,
                 );
@@ -957,7 +957,7 @@ fn paint_preview(ui: &mut Ui, config: &Config) {
     let sidebar_w = if show_sidebar { 150.0 } else { 0.0 };
     let gap = if show_sidebar { 18.0 } else { 0.0 };
     let area_w = rect.width() - pad * 2.0 - sidebar_w - gap;
-    let side = (rect.height() - pad * 2.0).min(area_w).min(160.0).max(80.0);
+    let side = (rect.height() - pad * 2.0).min(area_w).clamp(80.0, 160.0);
     let grid_x = rect.left() + pad + (area_w - side) * 0.5;
     let grid_y = rect.top() + (rect.height() - side) * 0.5;
     let cols = 10;

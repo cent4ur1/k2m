@@ -5,8 +5,8 @@ edition = "2024"
 rust-version = "1.95"
 description = "K2M (keyboard two mouse) — keyboard-driven cursor control with an A–Z coordinate grid."
 license = "GPL-3.0-or-later"
-repository = "https://github.com/k2m-app/k2m"
 publish = false
+authors = ["K2M contributors"]
 
 [dependencies]
 directories = "6"

@@ -10,6 +10,7 @@ use crate::state::DisplayInfo;
 
 pub const BACKEND_SUPPORTED: bool = false;
 pub const BACKEND_NAME: &str = "Not implemented for this OS yet";
+pub const OVERLAY_TITLE: &str = "K2M Overlay";
 
 pub fn start(shared: Shared) {
     let ctx = {
