@@ -33,14 +33,13 @@ The stable, documented flow is **Standard** mode:
   Detail belongs in `input.rs`; a backend must not invent a second priority
   order.
 
-**Quick and Hover are not settled yet.** The settings source and pure policy
-modules are being changed while `macos.rs` is wired up. New pure modules and
-UI text can describe controls that the tap does not yet consume. Do not
-publish Quick/Hover instructions, defaults or validation claims from one of
-those layers alone. Read the current config, settings, state and event tap
-together, then state only what is connected and verified. Old hold-to-move
-Hover behavior is not evidence for the new toggle model, and the old
-Quick modifier-only release is not evidence of a mouse-button trigger.
+**Quick and Hover are wired in source but not live-validated.** The settings,
+config/state gates, pure policy modules and `macos_runtime.rs` consume the
+Quick modifier/button pair and the fresh-press toggle Hover model described
+below. Keep those layers consistent and inspect the native event paths when
+changing them; bare policy tests do not establish hardware dispatch. Old
+hold-to-move Hover behavior is not evidence for this model, and the old Quick
+modifier-only release is not evidence for a mouse-button trigger.
 
 No hardware/live validation has been recorded in this repository yet. See
 [Documentation and verification](#documentation-and-verification) for what
@@ -79,7 +78,7 @@ Developer ID signing, notarization or a published release. Package version
 | --- | --- |
 | `src/main.rs` | CLI ( `--screenshot`, `--export-icon`, help/version), logging and eframe bootstrap. |
 | `src/action.rs` | Action definitions and labels. |
-| `src/config.rs` | `Hotkey`, click modes, Quick fields, `Accent`, hover bindings and `Config`; serde defaults, transactional validation, sanitization, JSON load/save and path. |
+| `src/config.rs` | `Hotkey`, click modes, Quick fields, `Accent`, hover bindings and `Config`; serde defaults, candidate validation, sanitization, private snapshot JSON load/save and path. |
 | `src/grid.rs` | Pure geometry: `DisplayRect`, layout and subcell geometry, `target_point` including display origin, display lookup. |
 | `src/input.rs` | Pure key state machine. `Sequence` holds column/row/subcell; its return values distinguish update, action, dismissal and asked-to-finish feedback. |
 | `src/hover.rs` | Pure hover bindings: direction parsing, aliases, per-direction and cross-direction validation, reserved `G`/`H`, sanitization. |
@@ -164,8 +163,11 @@ Developer ID signing, notarization or a published release. Package version
   button opens the grid at all. A tooltip/setting description is not proof of
   dispatch, and legacy comments are not proof of a finished workflow.
 - When a sequence completes, resolve the exact display/subcell target and
-  call `perform_action` only for the requested action. Clear/reset input and
-  pointer event state before posting `MouseMoved` and the down/up pair.
+  submit only the requested action through `perform_action_for_epoch`, tied to
+  the input epoch that resolved it. Clear/reset input and pointer event state
+  before posting `MouseMoved` and the down/up pair. The worker checks queued
+  authorization before acquiring the posting gate and holds its guard across
+  the full move and click attempt, including release.
   Left/right use `LeftMouse*`/`RightMouse*`; middle, Back and Forward use
   `OtherMouseDown`/`OtherMouseUp` with CoreGraphics button state driven at
   `CGEventTapLocation::HID`. The internal event's mouse-button number and
@@ -174,8 +176,10 @@ Developer ID signing, notarization or a published release. Package version
   `MOUSE_EVENT_CLICK_STATE`; move-only must not post a click. Repeats and
   consumed-key key-up restoration need explicit live checks.
 - Keep the stub in sync with any platform API added by `macos.rs` and
-  `platform/mod.rs`: no-op implementations may compile and start, but must not
-  claim native support. `BACKEND_SUPPORTED` controls capability copy.
+  `platform/mod.rs`: no-op implementations may compile, but must not claim
+  native support or silently start as a supported backend.
+  `BACKEND_SUPPORTED` controls capability copy; normal startup reports the
+  unsupported OS, while rendering/capture paths may still use the stub.
 - AppKit window/tray calls, Accessibility trust, event-tap enable/disable
   recovery and tap installation are all native behaviors, not covered by
   pure tests. The tray is source-only: accessory process with no Dock/menu
@@ -186,21 +190,29 @@ Developer ID signing, notarization or a published release. Package version
 ### Settings, configuration and state
 
 - Settings widgets mutate `app.config`, then call
-  `config_changed(ctx, immediate)`. It sanitizes, updates shared state so the
-  tap sees the new values, and notifies the overlay. Toggles/segmented
-  controls/swatches save immediately; slider drags use the debounced save
-  (about 300 ms); `on_exit` flushes. A discarded invalid edit must not
-  overwrite the last valid config, and a rejected widget edit must leave
-  only that edit out (transactional), not reset unrelated settings.
+  `config_changed(ctx, immediate)`. It validates without rewriting: an
+  invalid candidate restores the last accepted config, keeps the validation
+  error for display and does not update shared state or save. An accepted
+  candidate finishes its widget edit, becomes the new last accepted config,
+  revokes the current input generation, updates shared state and notifies the
+  overlay. A rejected edit must never overwrite unrelated valid settings.
+  Toggles/segmented controls/swatches save immediately; slider drags use the
+  debounced save (about 300 ms); `on_exit` flushes. Validation and persistence
+  are separate: a failed write leaves the accepted config live and shows the
+  save error. There is no rollback or automatic retry of a failed immediate
+  save; another accepted edit (or exit) attempts to save again.
 - Do not add a control with no backing field or runtime consumer. The visible
-  Hover enable switch and its config/state wiring are under active change:
-  verify persistence, default and actual backend gating before claiming it
-  works. Similarly, check new control source before copying explanatory copy
-  into docs.
+  Hover enable switch persists and gates the source backend alongside the
+  Hover modifier. As with Quick, neither persistence nor source wiring is
+  evidence of live input; check the control, config, state and runtime
+  together before copying explanatory copy into public docs.
 - Configuration is saved at
   `~/Library/Application Support/Keyboard to Mouse/config.json`, via a
-  temporary sibling and rename. If that file is absent, `Config::load_path`
-  reads the old `~/Library/Application Support/K2M/config.json`; the next
+  uniquely named private sibling, synced before replacement by rename.
+  This prevents truncated or mixed writes through this save path, but does
+  not fsync the parent directory or guarantee crash durability. If that file
+  is absent, `Config::load_path` reads the old
+  `~/Library/Application Support/K2M/config.json`; the next
   settings edit is written to the new canonical path and the old file is not
   removed. Malformed/missing JSON falls back to defaults; unknown fields are
   ignored for compatibility; legacy fields including
@@ -210,8 +222,14 @@ Developer ID signing, notarization or a published release. Package version
   `W, Up`/`A, Left`/`S, Down`/`D, Right`, enabled, Ion accent, 0.88 opacity
   and fade-in enabled. Re-read fields before asserting defaults; new
   switches can change this list.
-- Opacity is finite and clamped to 0.10–0.96 inclusive (non-finite input
-  becomes the 0.88 default). Hover keys are one ASCII letter
+- Painted backdrop opacity is finite and clamped to 0.10–0.96 inclusive
+  (non-finite input becomes the 0.88 default). It is independent from the
+  whole-window native AppKit alpha applied during an entrance fade. With
+  fade-in enabled, sample alpha is monotonically eased over about 180 ms and
+  `overlay::show` hands only the animation clock to native alpha rather than
+  fading painted colours a second time; hiding resets the window alpha.
+  This is source/unit-test evidence, not native compositor validation.
+- Hover keys are one ASCII letter
   (case-insensitive) or a spelled arrow; empty, digits, modifiers and
   unknown names are invalid, `G`/`H` are reserved and keys must be unique
   within and across directions. Validation messages and sanitization tests
@@ -266,8 +284,7 @@ Developer ID signing, notarization or a published release. Package version
 - **Do not copy contradictory UI text into README or docs.** For Quick,
   Hover and the Hover switch, reconcile Settings copy with config, state and
   the dispatch handler. If they disagree, report the discrepancy rather than
-  advertising unimplemented behavior. At the time of this rewrite they were
-  actively changing; treat Quick/Hover as work in progress.
+  advertising unverified behavior. Source wiring does not replace live tests.
 - When authorized to do live validation, record host macOS version and
   hardware, display arrangement and scales, accessibility status, and exact
   steps: grid appears on the pointer display, key stages/actions hit that

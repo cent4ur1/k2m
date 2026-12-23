@@ -6,6 +6,7 @@ static RUNTIME_TAP: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static RUNTIME_TAP_PAUSED: AtomicBool = AtomicBool::new(false);
 static RUNTIME_HANDLES: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> =
     std::sync::Mutex::new(Vec::new());
+static RUNTIME_SHARED: std::sync::Mutex<Option<Shared>> = std::sync::Mutex::new(None);
 
 fn runtime_key(keycode: u16) -> Option<crate::input::Key> {
     use crate::input::Key;
@@ -217,6 +218,10 @@ fn runtime_key_event(
                         }
                         swallow = true;
                     } else if mapped == Some(Key::Escape) {
+                        // Revocation resets Hover and input, not the physical
+                        // key's ownership. Keep the dismissal Esc, its repeats
+                        // and its key-up out of the focused application.
+                        local.consumed.insert(keycode);
                         state.revoke_input();
                         local.sync(&mut state);
                         swallow = true;
@@ -261,9 +266,11 @@ fn runtime_key_event(
             if local.consumed.remove(&keycode) {
                 swallow = true;
             }
+            // Releasing a direction key ends only that physical hold. Motion
+            // stays on until a fresh press toggles it off or another boundary
+            // revokes it; the released key can then start motion again.
             if local.hover_key == Some(keycode) {
-                state.revoke_input();
-                local.sync(&mut state);
+                local.hover_key = None;
             }
         }
         if state.overlay.is_some() {
@@ -521,17 +528,17 @@ fn runtime_tick_with(
                     .displays
                     .iter()
                     .find(|d| {
-                        x >= d.rect.x as f64
-                            && x < (d.rect.x + d.rect.width) as f64
-                            && y >= d.rect.y as f64
-                            && y < (d.rect.y + d.rect.height) as f64
+                        x >= d.rect.x
+                            && x < d.rect.x + d.rect.width
+                            && y >= d.rect.y
+                            && y < d.rect.y + d.rect.height
                     })
                     .map(|d| d.rect);
                 let mut nx = x + vector.0 * 3.0;
                 let mut ny = y + vector.1 * 3.0;
                 if let Some(rect) = rect {
-                    nx = nx.clamp(rect.x as f64, rect.x as f64 + rect.width - 1.0);
-                    ny = ny.clamp(rect.y as f64, rect.y as f64 + rect.height - 1.0);
+                    nx = nx.clamp(rect.x, rect.x + rect.width - 1.0);
+                    ny = ny.clamp(rect.y, rect.y + rect.height - 1.0);
                 }
                 outcome = Some((nx, ny, state.input_epoch));
             }
@@ -658,6 +665,11 @@ fn runtime_status(shared: &Shared, trusted: bool, installed: bool, error: Option
         state.repaint_ctx()
     };
     notify_after_unlock(ctx);
+}
+
+fn mark_runtime_shutdown(status: &mut crate::state::RuntimeStatus) {
+    status.tap_installed = false;
+    status.input_paused = true;
 }
 
 fn runtime_install_tap(
@@ -818,9 +830,12 @@ pub fn start(shared: Shared) {
         &RUNTIME_TAP_PAUSED,
         &RUNTIME_HANDLES,
         |worker_shared| {
-            thread::Builder::new()
+            let shutdown_shared = worker_shared.clone();
+            let handle = thread::Builder::new()
                 .name("k2m-input".to_owned())
-                .spawn(move || runtime_input(worker_shared))
+                .spawn(move || runtime_input(worker_shared))?;
+            *RUNTIME_SHARED.lock().unwrap() = Some(shutdown_shared);
+            Ok(handle)
         },
     );
 }
@@ -871,7 +886,6 @@ pub fn shutdown() {
             log::warn!("K2M input worker stopped unexpectedly");
         }
     }
-    RUNTIME_STARTED.store(false, Ordering::Release);
     let worker = ACTION_WORKER.lock().unwrap().take();
     if let Some(worker) = worker {
         worker.stopping.store(true, Ordering::Release);
@@ -880,13 +894,28 @@ pub fn shutdown() {
             log::warn!("K2M action worker stopped unexpectedly");
         }
     }
+    // A worker can pass its last pause check just before STOP is published,
+    // then install and publish a ready tap before noticing the stop. Join that
+    // worker and finish any action already in progress first, then publish
+    // the state that remains after shutdown. Preserve any terminal permission
+    // error; a later start or concurrent restart is not part of this contract.
+    let shared = RUNTIME_SHARED.lock().unwrap().take();
+    if let Some(shared) = shared {
+        let ctx = {
+            let mut state = shared.lock().unwrap();
+            mark_runtime_shutdown(&mut state.status);
+            state.repaint_ctx()
+        };
+        notify_after_unlock(ctx);
+    }
+    RUNTIME_STARTED.store(false, Ordering::Release);
 }
 
 #[cfg(test)]
 mod runtime_lifecycle_tests {
     use super::{
-        CallbackResult, TapLocal, runtime_flags, runtime_key_event, runtime_status,
-        runtime_tap_exited, runtime_tick_with, start_with,
+        CallbackResult, TapLocal, mark_runtime_shutdown, runtime_flags, runtime_key_event,
+        runtime_status, runtime_tap_exited, runtime_tick_with, start_with,
     };
     use crate::config::{ClickButton, Config};
     use crate::hover::HoverDirection;
@@ -1019,20 +1048,18 @@ mod runtime_lifecycle_tests {
         assert_eq!(local.lock().unwrap().last_move, switched_pacing);
         assert_eq!(shared.lock().unwrap().input_epoch, 0);
 
-        let before_release = Instant::now();
         assert!(key_event(&local, &shared, 1, false, false));
-        let after_release = Instant::now();
         {
             let local = local.lock().unwrap();
             let state = shared.lock().unwrap();
-            assert_eq!(state.input_epoch, 1);
-            assert!(!state.hover_active);
+            assert_eq!(state.input_epoch, 0);
+            assert!(state.hover_active);
             assert!(state.config.hover_enabled);
-            assert_eq!(state.quick_click, None);
-            assert_eq!(local.epoch, 1);
-            assert_eq!(local.hover.direction(), None);
+            assert_eq!(state.quick_click, Some(ClickButton::Left));
+            assert_eq!(local.epoch, 0);
+            assert_eq!(local.hover.direction(), Some(HoverDirection::Down));
             assert_eq!(local.hover_key, None);
-            assert!(local.last_move >= before_release && local.last_move <= after_release);
+            assert_eq!(local.last_move, switched_pacing);
             assert!(!local.physical.contains(&1) && !local.physical.contains(&2));
             assert!(!local.consumed.contains(&1) && !local.consumed.contains(&2));
             let mut physical = local.physical.iter().copied().collect::<Vec<_>>();
@@ -1043,18 +1070,29 @@ mod runtime_lifecycle_tests {
             assert_eq!(consumed, vec![99, 100, 101]);
             assert_eq!(local.quick.pending_up(), Some(ClickButton::Left));
         }
-        let cancelled_pacing = local.lock().unwrap().last_move;
+        let due = switched_pacing + Duration::from_millis(100);
+        runtime_tick_with(
+            &local,
+            &shared,
+            || Some((100.0, 200.0)),
+            || due,
+            |x, y, epoch| {
+                assert_eq!((x, y, epoch), (100.0, 203.0, 0));
+                Ok(())
+            },
+        );
+        assert_eq!(local.lock().unwrap().last_move, due);
         thread::sleep(Duration::from_millis(5));
         assert!(!key_event(&local, &shared, 1, true, true));
         assert!(!key_event(&local, &shared, 1, false, false));
         {
             let local = local.lock().unwrap();
             let state = shared.lock().unwrap();
-            assert_eq!(local.last_move, cancelled_pacing);
-            assert_eq!(local.epoch, 1);
-            assert_eq!(state.input_epoch, 1);
-            assert!(!state.hover_active);
-            assert_eq!(state.quick_click, None);
+            assert_eq!(local.last_move, due);
+            assert_eq!(local.epoch, 0);
+            assert_eq!(state.input_epoch, 0);
+            assert!(state.hover_active);
+            assert_eq!(state.quick_click, Some(ClickButton::Left));
             assert_eq!(local.quick.pending_up(), Some(ClickButton::Left));
         }
     }
@@ -1158,7 +1196,7 @@ mod runtime_lifecycle_tests {
     }
 
     #[test]
-    fn injected_driving_key_release_revokes_once_and_preserves_owed_releases() {
+    fn injected_driving_key_release_leaves_motion_authorized_until_fresh_press_toggles_off() {
         let _epoch = crate::state::lock_test_input_epoch();
         let (local, shared) = ready_hover();
         {
@@ -1174,21 +1212,18 @@ mod runtime_lifecycle_tests {
         let active_pacing = local.lock().unwrap().last_move;
         thread::sleep(Duration::from_millis(5));
 
-        let before_release = Instant::now();
         assert!(key_event(&local, &shared, 2, false, false));
-        let after_release = Instant::now();
         {
             let local = local.lock().unwrap();
             let state = shared.lock().unwrap();
-            assert_eq!(state.input_epoch, 1);
-            assert!(!state.hover_active);
+            assert_eq!(state.input_epoch, 0);
+            assert!(state.hover_active);
             assert!(state.config.hover_enabled);
-            assert_eq!(state.quick_click, None);
-            assert_eq!(local.epoch, state.input_epoch);
-            assert_eq!(local.hover.direction(), None);
+            assert_eq!(state.quick_click, Some(ClickButton::Left));
+            assert_eq!(local.epoch, active_epoch);
+            assert_eq!(local.hover.direction(), Some(HoverDirection::Right));
             assert_eq!(local.hover_key, None);
-            assert!(local.last_move >= before_release && local.last_move <= after_release);
-            assert!(local.last_move > active_pacing);
+            assert_eq!(local.last_move, active_pacing);
             assert_eq!(local.quick.pending_up(), Some(ClickButton::Left));
             assert_eq!(
                 local.physical.iter().copied().collect::<HashSet<_>>(),
@@ -1199,22 +1234,67 @@ mod runtime_lifecycle_tests {
                 HashSet::from([99, 100, 101])
             );
         }
-        let cancelled_pacing = local.lock().unwrap().last_move;
-        let cancelled_epoch = local.lock().unwrap().epoch;
-        assert_eq!(crate::state::postable_input_epoch(), cancelled_epoch);
+        let due = active_pacing + Duration::from_millis(100);
+        runtime_tick_with(
+            &local,
+            &shared,
+            || Some((100.0, 200.0)),
+            || due,
+            |x, y, epoch| {
+                assert_eq!((x, y, epoch), (103.0, 200.0, active_epoch));
+                Ok(())
+            },
+        );
+        assert_eq!(local.lock().unwrap().last_move, due);
 
-        // A late repeat, another held key and a duplicate driving-key release
-        // must not revoke again or disturb either pending obligation.
+        // A late repeat of the released key cannot retrigger motion. A new
+        // physical press toggles the still-active direction off and revokes.
         thread::sleep(Duration::from_millis(5));
         assert!(!key_event(&local, &shared, 2, true, true));
-        assert!(key_event(&local, &shared, 99, false, false));
+        {
+            let local = local.lock().unwrap();
+            let state = shared.lock().unwrap();
+            assert_eq!(local.last_move, due);
+            assert_eq!(state.input_epoch, 0);
+            assert!(state.hover_active);
+            assert_eq!(state.quick_click, Some(ClickButton::Left));
+            assert_eq!(local.hover.direction(), Some(HoverDirection::Right));
+        }
+        let before_toggle = Instant::now();
+        assert!(key_event(&local, &shared, 2, true, false));
+        let after_toggle = Instant::now();
+        {
+            let local = local.lock().unwrap();
+            let state = shared.lock().unwrap();
+            assert_eq!(state.input_epoch, 1);
+            assert!(!state.hover_active);
+            assert!(state.config.hover_enabled);
+            assert_eq!(state.quick_click, None);
+            assert_eq!(local.epoch, state.input_epoch);
+            assert_eq!(local.hover.direction(), None);
+            assert_eq!(local.hover_key, None);
+            assert!(local.last_move >= before_toggle && local.last_move <= after_toggle);
+            assert_eq!(local.quick.pending_up(), Some(ClickButton::Left));
+            assert_eq!(
+                local.physical.iter().copied().collect::<HashSet<_>>(),
+                HashSet::from([2, 99, 100])
+            );
+            assert_eq!(
+                local.consumed.iter().copied().collect::<HashSet<_>>(),
+                HashSet::from([2, 99, 100, 101])
+            );
+        }
+        let cancelled_pacing = local.lock().unwrap().last_move;
+        thread::sleep(Duration::from_millis(5));
+        assert!(key_event(&local, &shared, 2, true, true));
+        assert!(key_event(&local, &shared, 2, false, false));
         assert!(!key_event(&local, &shared, 2, false, false));
         {
             let local = local.lock().unwrap();
             let state = shared.lock().unwrap();
-            assert_eq!(state.input_epoch, cancelled_epoch);
-            assert_eq!(local.epoch, cancelled_epoch);
             assert_eq!(local.last_move, cancelled_pacing);
+            assert_eq!(local.epoch, 1);
+            assert_eq!(state.input_epoch, 1);
             assert!(!state.hover_active);
             assert_eq!(state.quick_click, None);
             assert_eq!(local.hover.direction(), None);
@@ -1222,22 +1302,20 @@ mod runtime_lifecycle_tests {
             assert_eq!(local.quick.pending_up(), Some(ClickButton::Left));
             assert_eq!(
                 local.physical.iter().copied().collect::<HashSet<_>>(),
-                HashSet::from([100])
+                HashSet::from([99, 100])
             );
             assert_eq!(
                 local.consumed.iter().copied().collect::<HashSet<_>>(),
-                HashSet::from([100, 101])
+                HashSet::from([99, 100, 101])
             );
         }
         runtime_tick_with(
             &local,
             &shared,
             || panic!("revoked Hover must not query a pointer"),
-            || cancelled_pacing + Duration::from_millis(100),
+            || due + Duration::from_millis(100),
             |_, _, _| panic!("revoked Hover must not request a move"),
         );
-        // The direction press authorized this earlier epoch. Revocation moved
-        // both local and process state forward, so that authorization is stale.
         assert_eq!(
             super::super::post_hover_for_epoch(100.0, 200.0, active_epoch),
             Err("Pointer action cancelled before native posting".into())
@@ -1901,5 +1979,124 @@ mod runtime_lifecycle_tests {
             assert_eq!(local.quick.pending_up(), Some(ClickButton::Left));
             assert_eq!(local.physical, HashSet::from([99, 100, 2]));
         }
+    }
+
+    #[test]
+    fn injected_hover_escape_dismissal_owns_repeats_and_key_up() {
+        let _epoch = crate::state::lock_test_input_epoch();
+        let (local, shared) = ready_hover();
+        const ESCAPE: u16 = 53;
+
+        assert!(key_event(&local, &shared, ESCAPE, true, false));
+        let revoked_epoch = {
+            let local = local.lock().unwrap();
+            let state = shared.lock().unwrap();
+            assert!(!state.hover_active);
+            assert_eq!(state.input_epoch, 1);
+            assert_eq!(local.epoch, 1);
+            assert_eq!(local.hover.direction(), None);
+            assert!(local.consumed.contains(&ESCAPE));
+            assert!(local.physical.contains(&ESCAPE));
+            local.epoch
+        };
+
+        assert!(
+            key_event(&local, &shared, ESCAPE, true, true),
+            "Hover Esc repeats must not leak to the focused application"
+        );
+        assert_eq!(
+            shared.lock().unwrap().input_epoch,
+            revoked_epoch,
+            "a repeat must not revoke or authorize another input epoch"
+        );
+
+        assert!(
+            key_event(&local, &shared, ESCAPE, false, false),
+            "the matching Hover Esc release must not leak either"
+        );
+        {
+            let local = local.lock().unwrap();
+            let state = shared.lock().unwrap();
+            assert!(!state.hover_active);
+            assert_eq!(state.input_epoch, revoked_epoch);
+            assert!(!local.consumed.contains(&ESCAPE));
+            assert!(!local.physical.contains(&ESCAPE));
+        }
+
+        // Only the dismissal key was owned; another key still passes through
+        // once Hover is off and no overlay needs it.
+        assert!(!key_event(&local, &shared, 12, true, false));
+        assert!(!key_event(&local, &shared, 12, false, false));
+    }
+
+    #[test]
+    fn injected_caps_lock_flags_spoil_a_modifier_tap_through_runtime_routing() {
+        use super::super::macos_input::CAPS_LOCK;
+        use crate::config::Hotkey;
+
+        let _epoch = crate::state::lock_test_input_epoch();
+        const COMMAND_FLAG: u64 = 0x0010_0000;
+        const CAPS_LOCK_FLAG: u64 = 0x0001_0000;
+        const RIGHT_COMMAND: u16 = super::super::macos_input::RIGHT_COMMAND;
+
+        let config = Config {
+            hotkey: Hotkey::LeftCommand,
+            hover_hotkey: Hotkey::RightCommand,
+            hover_enabled: true,
+            ..Config::default()
+        };
+        let mut state = SharedState::new(config);
+        state.status.accessibility = true;
+        let shared = std::sync::Arc::new(Mutex::new(state));
+        let local = Mutex::new(TapLocal::new(0));
+
+        runtime_flags(&mut local.lock().unwrap(), &shared, RIGHT_COMMAND, COMMAND_FLAG);
+        runtime_flags(
+            &mut local.lock().unwrap(),
+            &shared,
+            CAPS_LOCK,
+            COMMAND_FLAG | CAPS_LOCK_FLAG,
+        );
+        runtime_flags(&mut local.lock().unwrap(), &shared, RIGHT_COMMAND, CAPS_LOCK_FLAG);
+        {
+            let local = local.lock().unwrap();
+            let state = shared.lock().unwrap();
+            assert!(!state.hover_active);
+            assert_eq!(state.input_epoch, 0);
+            assert_eq!(local.epoch, 0);
+        }
+
+        runtime_flags(
+            &mut local.lock().unwrap(),
+            &shared,
+            RIGHT_COMMAND,
+            COMMAND_FLAG | CAPS_LOCK_FLAG,
+        );
+        runtime_flags(&mut local.lock().unwrap(), &shared, RIGHT_COMMAND, CAPS_LOCK_FLAG);
+        {
+            let local = local.lock().unwrap();
+            let state = shared.lock().unwrap();
+            assert!(state.hover_active);
+            assert_eq!(state.input_epoch, 1);
+            assert_eq!(local.epoch, 1);
+        }
+    }
+
+    #[test]
+    fn shutdown_closes_a_late_ready_status_without_erasing_its_permission_error() {
+        let mut status = crate::state::RuntimeStatus {
+            accessibility: true,
+            tap_installed: true,
+            input_paused: false,
+            tap_error: Some("permission lost".to_owned()),
+            ..Default::default()
+        };
+
+        mark_runtime_shutdown(&mut status);
+
+        assert!(status.accessibility);
+        assert!(!status.tap_installed);
+        assert!(status.input_paused);
+        assert_eq!(status.tap_error.as_deref(), Some("permission lost"));
     }
 }

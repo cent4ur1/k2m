@@ -89,9 +89,10 @@ active. A fresh physical press of a mapped direction key starts motion in that
 direction; another mapped direction switches to it without revoking input.
 A fresh press on the active direction toggles movement off and revokes input,
 even if a different physical key is mapped to that direction. Hover remains
-enabled in settings. Releasing the direction key driving motion also stops
-motion and revokes input. Repeats on a key already held or consumed are
-swallowed without restarting motion, revoking again or resetting pacing.
+enabled in settings. Releasing a direction key ends only that physical hold:
+motion stays on without revoking input, and a later fresh press of the
+released key can start motion again. Repeats on a key already held or consumed
+are swallowed without restarting motion, revoking again or resetting pacing.
 The grid's `G` and `H` keys remain click actions while the overlay is open.
 `Esc` or disabling/revoking input stops motion and cancels the current
 authorization.
@@ -118,9 +119,15 @@ The settings window has five pages: **General**, **Appearance**, **Actions**,
   **Open grid now**.
 - **Appearance** offers the Ion, Mint, Ember, Orchid and Rose accent colours,
   a **Backdrop opacity** slider from 10% to 96%, and a **Fade-in animation**
-  switch. Accent colour belongs to settings and illustrations; the overlay's
-  column tints stay fixed. The illustration is a static example of the
-  renderer, not a live preview that follows your keyboard.
+  switch. Backdrop opacity sets the alpha of the painted dimming layer; it is
+  independent of the overlay window's transparency. When Fade-in animation is
+  on, the intended macOS effect is a whole-window AppKit alpha fade from 0 to
+  1 over about 180 ms, so the grid and backdrop enter together. The window is
+  reset to opaque when hidden. There is no blur. This native animation is
+  implemented in source but has not been measured on a Mac. Accent colour
+  belongs to settings and illustrations; the overlay's column tints stay
+  fixed. The illustration is a static example of the renderer, not a live
+  preview that follows your keyboard.
 - **Actions** is a reference for the click actions and the keys that trigger
   them, including the button used by Quick.
 - **Permissions** shows the current macOS Accessibility status, actions to
@@ -247,6 +254,12 @@ intended controls and the native validation still required.
 - **Source-only features need live checks.** The tray menu, opening settings
   from it, and window behavior across Spaces, full-screen apps and multiple
   displays are implemented in source and await validation.
+- **Opacity and entrance animation are not live-validated.** Unit tests check
+  the fade envelope and its independence from shadow opacity, and the native
+  bridge is compiled, but no macOS compositor measurement confirms the native
+  fade, transparency, or recovery after an interrupted entrance. Painted
+  corner radii and shadows are settings-renderer styling; they are not proof
+  of the native window's corners, dimensions, or shadow.
 - **Unexpected tap exit is handled in source, not live-validated.** If the
   event-tap worker exits normally without a stop or an existing pause, the
   handler revokes input authorization, clears local Hover motion and latches

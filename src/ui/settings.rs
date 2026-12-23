@@ -140,11 +140,7 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
             theme::WARNING,
         )
     } else if !app.config.enabled {
-        (
-            "Keyboard to Mouse",
-            "Turn it on in General",
-            theme::WARNING,
-        )
+        ("Keyboard to Mouse", "Turn it on in General", theme::WARNING)
     } else if snap.accessibility && snap.tap_installed {
         (
             "Keyboard to Mouse",
@@ -152,11 +148,7 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
             theme::SUCCESS,
         )
     } else if snap.accessibility {
-        (
-            "Keyboard to Mouse",
-            "Starting the key listener",
-            accent,
-        )
+        ("Keyboard to Mouse", "Starting the key listener", accent)
     } else {
         (
             "Permission needed",
@@ -386,12 +378,8 @@ fn paint_content(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32
             ui.set_clip_rect(body);
             ui.set_width(right - left);
             ui.spacing_mut().item_spacing = vec2(8.0, 12.0);
-            if let Some(error) = app
-                .config_error
-                .clone()
-                .or_else(|| app.save_error.clone())
-            {
-                callout(ui, &error, theme::DANGER, Icon::Warning);
+            for error in displayed_errors(&app.config_error, &app.save_error) {
+                callout(ui, error, theme::DANGER, Icon::Warning);
             }
             match app.page {
                 Page::General => page_general(ui, app, snap),
@@ -583,6 +571,17 @@ fn badge(ui: &mut Ui, text: &str, color: Color32) {
 }
 
 /// Wrapping accent-tinted callout used for hints and errors.
+// A pending save can fail while an unrelated draft is still invalid. Showing
+// only the first error would hide the failed write until the draft is fixed.
+fn displayed_errors<'a>(
+    config_error: &'a Option<String>,
+    save_error: &'a Option<String>,
+) -> impl Iterator<Item = &'a str> {
+    [config_error.as_deref(), save_error.as_deref()]
+        .into_iter()
+        .flatten()
+}
+
 fn callout(ui: &mut Ui, text: &str, color: Color32, icon: Icon) {
     Frame::new()
         .fill(theme::with_alpha(color, 0.08))
@@ -619,10 +618,28 @@ fn callout(ui: &mut Ui, text: &str, color: Color32, icon: Icon) {
 /// config, shared state or the save queue.
 fn commit_hover_draft(
     app: &mut K2mApp,
-    ui: &Ui,
+    ctx: &egui::Context,
     direction: HoverDirection,
     index: usize,
 ) {
+    if stage_hover_draft_edit(app, direction, index) {
+        // Restoring the accepted canonical text resolves the error without
+        // publishing an edit or requesting a redundant save/input reset.
+        if app.config == app.last_valid_config {
+            if app.config_error.take().is_some() {
+                ctx.request_repaint();
+            }
+        } else {
+            app.config_changed(ctx, true);
+        }
+    } else {
+        ctx.request_repaint();
+    }
+}
+
+/// Stage a validated hover edit without publishing or scheduling persistence.
+/// The caller decides how an accepted edit is saved.
+fn stage_hover_draft_edit(app: &mut K2mApp, direction: HoverDirection, index: usize) -> bool {
     let mut candidate = HoverBindings::default();
     for (draft_index, candidate_direction) in HoverDirection::ALL.into_iter().enumerate() {
         candidate.set(
@@ -632,8 +649,11 @@ fn commit_hover_draft(
     }
     if let Err(error) = candidate.replace_checked(direction, &app.hover_binding_drafts[index]) {
         app.config_error = Some(error);
-        ui.ctx().request_repaint();
-        return;
+        return false;
+    }
+    if let Err(error) = candidate.validate_all() {
+        app.config_error = Some(error);
+        return false;
     }
 
     let canonical = candidate.text(direction).to_owned();
@@ -642,9 +662,9 @@ fn commit_hover_draft(
         config.hover_bindings.set(direction, canonical);
     }) {
         app.config_error = Some(error);
-        ui.ctx().request_repaint();
+        false
     } else {
-        app.config_changed(ui.ctx(), true);
+        true
     }
 }
 
@@ -654,8 +674,7 @@ fn apply_config_edit(app: &mut K2mApp, ui: &Ui, edit: impl FnOnce(&mut Config)) 
         ui.ctx().request_repaint();
         false
     } else {
-        app.config_changed(ui.ctx(), true);
-        true
+        app.config_changed(ui.ctx(), true)
     }
 }
 
@@ -690,23 +709,19 @@ fn physical_hotkey_rows(
             ui.spacing_mut().item_spacing.x = gap / 2.0;
             for column in 0..3 {
                 let index = row * 3 + column;
-                ui.allocate_ui_with_layout(
-                    vec2(width, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(width);
-                        let mut marker = usize::from(*selected != index);
-                        if widgets::segmented(
-                            ui,
-                            &format!("{id_salt}-{index}"),
-                            &[labels[index].as_str()],
-                            &mut marker,
-                            accent,
-                        ) {
-                            clicked = Some(index);
-                        }
-                    },
-                );
+                ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(width);
+                    let mut marker = usize::from(*selected != index);
+                    if widgets::segmented(
+                        ui,
+                        &format!("{id_salt}-{index}"),
+                        &[labels[index].as_str()],
+                        &mut marker,
+                        accent,
+                    ) {
+                        clicked = Some(index);
+                    }
+                });
             }
         });
     }
@@ -717,7 +732,11 @@ fn quick_hotkey_on_side(config: &Config, left: bool) -> Hotkey {
     let candidates = if left {
         [Hotkey::LeftCommand, Hotkey::LeftOption, Hotkey::LeftControl]
     } else {
-        [Hotkey::RightCommand, Hotkey::RightOption, Hotkey::RightControl]
+        [
+            Hotkey::RightCommand,
+            Hotkey::RightOption,
+            Hotkey::RightControl,
+        ]
     };
     candidates
         .into_iter()
@@ -792,12 +811,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         );
         if app.config.click_mode == ClickMode::Quick {
             hairline(ui);
-            para(
-                ui,
-                "Quick modifier",
-                theme::font_medium(13.0),
-                theme::TEXT,
-            );
+            para(ui, "Quick modifier", theme::font_medium(13.0), theme::TEXT);
             let mut selected = Hotkey::ALL
                 .iter()
                 .position(|hotkey| *hotkey == app.config.quick_hotkey)
@@ -814,20 +828,21 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                 });
             }
             ui.add_space(4.0);
-            para(ui, "Quick mouse button", theme::font_medium(13.0), theme::TEXT);
+            para(
+                ui,
+                "Quick mouse button",
+                theme::font_medium(13.0),
+                theme::TEXT,
+            );
             let mut button = ClickButton::ALL
                 .iter()
                 .position(|candidate| *candidate == app.config.quick_button)
                 .unwrap_or(0);
-            let button_labels: Vec<&str> =
-                ClickButton::ALL.iter().map(|button| button.label()).collect();
-            if widgets::segmented(
-                ui,
-                "quick_button",
-                &button_labels,
-                &mut button,
-                accent,
-            ) {
+            let button_labels: Vec<&str> = ClickButton::ALL
+                .iter()
+                .map(|button| button.label())
+                .collect();
+            if widgets::segmented(ui, "quick_button", &button_labels, &mut button, accent) {
                 let quick_button = ClickButton::ALL[button];
                 apply_config_edit(app, ui, |config| {
                     config.quick_button = quick_button;
@@ -857,7 +872,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         if setting_toggle(
             ui,
             "Hover",
-            "Tap the Hover modifier to activate directional movement. A fresh mapped direction press starts moving three points per due motion tick. Press the active direction again or release it to stop and revoke input; another direction switches without revoking, and repeats do not retrigger motion. Esc or tapping the Hover modifier again also stops and revokes input. G and H click only in an open grid.",
+            "Tap the Hover modifier to activate directional movement. A fresh mapped direction press starts moving three points per due motion tick. Press the active direction again to stop and revoke input; releasing it leaves motion on until another fresh press or another stop. Another direction switches without revoking, and repeats do not retrigger motion. Esc or tapping the Hover modifier again also stops and revokes input. G and H click only in an open grid.",
             &mut hover_enabled,
             accent,
         ) {
@@ -889,20 +904,13 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                         |ui| {
                             ui.set_width(column_width);
                             for direction in directions {
-                                para(
-                                    ui,
-                                    direction.label(),
-                                    theme::font_medium(12.5),
-                                    theme::TEXT,
-                                );
+                                para(ui, direction.label(), theme::font_medium(12.5), theme::TEXT);
                                 let index = HoverDirection::ALL
                                     .iter()
                                     .position(|candidate| *candidate == direction)
                                     .expect("every hover direction has a draft");
                                 let response = ui.add(
-                                    egui::TextEdit::multiline(
-                                        &mut app.hover_binding_drafts[index],
-                                    )
+                                    egui::TextEdit::multiline(&mut app.hover_binding_drafts[index])
                                         .id(ui.make_persistent_id((
                                             "hover_binding",
                                             direction.label(),
@@ -910,11 +918,8 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                                         .desired_rows(1)
                                         .desired_width(f32::INFINITY),
                                 );
-                                if response.changed()
-                                    && app.hover_binding_drafts[index]
-                                        != app.config.hover_bindings.text(direction)
-                                {
-                                    commit_hover_draft(app, ui, direction, index);
+                                if response.changed() {
+                                    commit_hover_draft(app, ui.ctx(), direction, index);
                                 }
                             }
                         },
@@ -1198,7 +1203,7 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, _snap: &Snapshot) {
         if setting_toggle(
             ui,
             "Fade-in animation",
-            "Gently fade the backdrop, staging tints and subgrid in when the overlay opens.",
+            "Gently fade the whole overlay in when it opens. Backdrop opacity stays independent.",
             &mut animate,
             accent,
         ) {
@@ -1612,13 +1617,18 @@ fn page_about(ui: &mut Ui, app: &mut K2mApp) {
                     para(ui, "Keyboard to Mouse", theme::font_bold(26.0), theme::TEXT);
                     badge(ui, &format!("v{}", env!("CARGO_PKG_VERSION")), accent);
                 });
-                para(ui, "Point. Click. Without leaving the keyboard.", theme::font_medium(13.0), accent);
+                para(
+                    ui,
+                    "Point. Click. Without leaving the keyboard.",
+                    theme::font_medium(13.0),
+                    accent,
+                );
             });
         });
         ui.add_space(8.0);
         para(
             ui,
-            "Keyboard to Mouse is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid. In Standard mode G and H click on their third press; other third keys highlight a subcell, then act on a fourth press. In Quick mode, hold the configured Quick modifier and press its paired mouse button to open the grid; the third selection clicks with the configured button immediately. In Hover mode, tap the Hover modifier to activate movement, then press a mapped direction to move three points per due motion tick. Press the active direction again or release it to stop and revoke input; another direction switches without revoking, and repeats do not retrigger motion. Esc or tapping the Hover modifier again also stops and revokes input. The grid stays out of the way: no sidebar, legend, glow or badges.",
+            "Keyboard to Mouse is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid. In Standard mode G and H click on their third press; other third keys highlight a subcell, then act on a fourth press. In Quick mode, hold the configured Quick modifier and press its paired mouse button to open the grid; the third selection clicks with the configured button immediately. In Hover mode, tap the Hover modifier to activate movement, then press a mapped direction to move three points per due motion tick. Press the active direction again to stop and revoke input; releasing it leaves motion on until another fresh press or another stop. Another direction switches without revoking, and repeats do not retrigger motion. Esc or tapping the Hover modifier again also stops and revokes input. The grid stays out of the way: no sidebar, legend, glow or badges.",
             theme::font_regular(13.0),
             theme::TEXT_SECONDARY,
         );
@@ -1751,4 +1761,154 @@ fn credit_row(ui: &mut Ui, label: &str, value: &str) {
             para(ui, value, theme::font_medium(12.5), theme::TEXT);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{commit_hover_draft, displayed_errors, stage_hover_draft_edit};
+    use crate::config::Config;
+    use crate::hover::{HoverBindings, HoverDirection};
+    use crate::state::SharedState;
+    use crate::ui::{K2mApp, Page};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    fn synthetic_app() -> K2mApp {
+        let config = Config::default();
+        K2mApp {
+            shared: Arc::new(Mutex::new(SharedState::new(config.clone()))),
+            hover_binding_drafts: [
+                config.hover_bindings.up.clone(),
+                config.hover_bindings.left.clone(),
+                config.hover_bindings.down.clone(),
+                config.hover_bindings.right.clone(),
+            ],
+            last_valid_config: config.clone(),
+            config,
+            page: Page::General,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            saved_at: None,
+            save_error: None,
+            config_error: None,
+            save_due: None,
+            last_refresh: Instant::now(),
+            capture: None,
+        }
+    }
+
+    #[test]
+    fn invalid_visible_hover_draft_blocks_unrelated_edit_without_publishing_it() {
+        let mut app = synthetic_app();
+        let original = Config::default();
+        app.hover_binding_drafts[0] = "W, not-a-key".into();
+        assert!(!stage_hover_draft_edit(&mut app, HoverDirection::Up, 0));
+        let invalid_error = app
+            .config_error
+            .clone()
+            .expect("invalid token must be reported");
+        assert!(invalid_error.contains("not-a-key"), "{invalid_error}");
+
+        app.hover_binding_drafts[1] = "J".into();
+        assert!(
+            !stage_hover_draft_edit(&mut app, HoverDirection::Left, 1),
+            "a valid edit must not commit while Up remains invalid"
+        );
+        assert_eq!(app.hover_binding_drafts[0], "W, not-a-key");
+        assert_eq!(app.hover_binding_drafts[1], "J");
+        assert_eq!(
+            app.config, original,
+            "invalid drafts must not reach live config"
+        );
+        assert_eq!(app.last_valid_config, original);
+        assert_eq!(app.shared.lock().unwrap().config, original);
+        assert_eq!(app.config_error, Some(invalid_error));
+        assert!(app.save_due.is_none() && app.saved_at.is_none()); // staging cannot queue a save
+    }
+
+    #[test]
+    fn unrelated_setting_cannot_clear_or_publish_past_an_invalid_hover_draft() {
+        let mut app = synthetic_app();
+        let original = Config::default();
+        app.hover_binding_drafts[0] = "W, not-a-key".into();
+        assert!(!stage_hover_draft_edit(&mut app, HoverDirection::Up, 0));
+        let invalid_error = app
+            .config_error
+            .clone()
+            .expect("invalid token must be reported");
+
+        let ctx = egui::Context::default();
+        app.config.enabled = false;
+        assert!(!app.config_changed(&ctx, true));
+        assert!(ctx.has_requested_repaint());
+        assert_eq!(app.hover_binding_drafts[0], "W, not-a-key");
+        assert_eq!(app.config, original);
+        assert_eq!(app.last_valid_config, original);
+        assert_eq!(app.shared.lock().unwrap().config, original);
+        assert_eq!(app.config_error, Some(invalid_error));
+        assert!(app.save_due.is_none() && app.saved_at.is_none());
+    }
+
+    #[test]
+    fn restoring_accepted_hover_text_clears_the_error_without_saving_or_revoking_input() {
+        let mut app = synthetic_app();
+        let original = Config::default();
+        let input_epoch = app.shared.lock().unwrap().input_epoch;
+        app.hover_binding_drafts[1] = "A, not-a-key".into();
+        commit_hover_draft(&mut app, &egui::Context::default(), HoverDirection::Left, 1);
+        assert!(app.config_error.is_some());
+
+        // Canonicalize different casing to the exact accepted binding.
+        app.hover_binding_drafts[1] = "a, left".into();
+        let ctx = egui::Context::default();
+        commit_hover_draft(&mut app, &ctx, HoverDirection::Left, 1);
+        assert_eq!(app.hover_binding_drafts[1], "A, Left");
+        assert_eq!(app.config_error, None);
+        assert!(ctx.has_requested_repaint());
+        assert_eq!(app.config, original);
+        assert_eq!(app.last_valid_config, original);
+        assert_eq!(app.shared.lock().unwrap().config, original);
+        assert_eq!(app.shared.lock().unwrap().input_epoch, input_epoch);
+        assert!(app.save_due.is_none() && app.saved_at.is_none());
+    }
+
+    #[test]
+    fn valid_hover_draft_is_canonicalized_without_publishing_before_its_caller() {
+        let mut app = synthetic_app();
+        let original = Config::default();
+        app.hover_binding_drafts[1] = "j".into();
+        assert!(stage_hover_draft_edit(&mut app, HoverDirection::Left, 1));
+        assert_eq!(app.hover_binding_drafts[1], "J");
+        assert_eq!(app.config.hover_bindings.left, "J");
+        assert_eq!(app.config.hover_bindings.up, original.hover_bindings.up);
+        assert_eq!(app.shared.lock().unwrap().config, original);
+        assert!(app.save_due.is_none() && app.saved_at.is_none());
+    }
+
+    #[test]
+    fn hover_drafts_start_from_their_live_bindings() {
+        assert_eq!(HoverBindings::default(), Config::default().hover_bindings);
+    }
+
+    #[test]
+    fn validation_and_persistence_errors_are_both_visible() {
+        let validation = Some("invalid opacity".to_owned());
+        let persistence = Some("permission denied".to_owned());
+        assert_eq!(
+            displayed_errors(&validation, &persistence).collect::<Vec<_>>(),
+            vec!["invalid opacity", "permission denied"]
+        );
+        assert_eq!(
+            displayed_errors(&validation, &None).collect::<Vec<_>>(),
+            vec!["invalid opacity"]
+        );
+        assert_eq!(
+            displayed_errors(&None, &persistence).collect::<Vec<_>>(),
+            vec!["permission denied"]
+        );
+        assert_eq!(
+            displayed_errors(&None, &None).collect::<Vec<_>>(),
+            Vec::<&str>::new()
+        );
+    }
 }

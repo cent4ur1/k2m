@@ -192,15 +192,17 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
         state.cancel_if_running();
         if poisoned {
             return Some(
-                "Keyboard to Mouse screenshot capture lock was poisoned; batch cannot be verified".to_owned(),
+                "Keyboard to Mouse screenshot capture lock was poisoned; batch cannot be verified"
+                    .to_owned(),
             );
         }
         match state.outcome() {
             Some(Ok(())) => None,
             Some(Err(err)) => Some(err.clone()),
-            None => {
-                Some("Keyboard to Mouse screenshot batch ended without a successful capture outcome".to_owned())
-            }
+            None => Some(
+                "Keyboard to Mouse screenshot batch ended without a successful capture outcome"
+                    .to_owned(),
+            ),
         }
     });
     match (native_error, capture_error) {

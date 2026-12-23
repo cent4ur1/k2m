@@ -18,6 +18,7 @@ pub const LEFT_OPTION: u16 = 58;
 pub const RIGHT_OPTION: u16 = 61;
 pub const LEFT_CONTROL: u16 = 59;
 pub const RIGHT_CONTROL: u16 = 62;
+#[cfg(test)]
 pub const CAPS_LOCK: u16 = 57;
 pub const FUNCTION: u16 = 63;
 
@@ -143,7 +144,13 @@ impl ModifierGesture {
 
     /// Handle `FlagsChanged`. Returns a hotkey only for a clean release edge.
     pub fn on_flags_changed(&mut self, keycode: u16, flags: u64) -> Option<Hotkey> {
-        let bit = bit_for_keycode(keycode)?;
+        let Some(bit) = bit_for_keycode(keycode) else {
+            // Caps Lock and other modifier-like keys use FlagsChanged too.
+            // They are not one of our modifier families, but pressing one
+            // still intervenes in an in-progress modifier chord.
+            self.candidate = None;
+            return None;
+        };
         let family = flag_for_bit(bit);
         let was_held = self.held & bit != 0;
 
@@ -279,12 +286,6 @@ impl QuickMouse {
         } else {
             false
         }
-    }
-
-    /// Forget the pairing after an event-tap gap. Never use this for logical
-    /// cancellation: only the observed matching up may discharge the obligation.
-    pub fn reset_after_gap(&mut self) {
-        self.opened_with = None;
     }
 }
 
@@ -464,7 +465,11 @@ mod tests {
         let mut g = ModifierGesture::new();
         g.on_flags_changed(RIGHT_COMMAND, CMD);
         g.reset();
-        assert_eq!(g.on_flags_changed(RIGHT_COMMAND, CMD), None, "a duplicate down");
+        assert_eq!(
+            g.on_flags_changed(RIGHT_COMMAND, CMD),
+            None,
+            "a duplicate down"
+        );
         assert_eq!(release(&mut g, RIGHT_COMMAND, 0), None);
         g.on_flags_changed(RIGHT_COMMAND, CMD);
         assert_eq!(
@@ -482,7 +487,10 @@ mod tests {
         assert_eq!(release(&mut g, RIGHT_COMMAND, 0), None);
         g.on_key_up(0);
         g.on_flags_changed(RIGHT_COMMAND, CMD);
-        assert_eq!(release(&mut g, RIGHT_COMMAND, 0), Some(Hotkey::RightCommand));
+        assert_eq!(
+            release(&mut g, RIGHT_COMMAND, 0),
+            Some(Hotkey::RightCommand)
+        );
 
         let mut unseen = ModifierGesture::new();
         assert_eq!(unseen.on_flags_changed(RIGHT_COMMAND, 0), None);
@@ -519,6 +527,25 @@ mod tests {
         g.on_key_down(CAPS_LOCK, false);
         g.on_flags_changed(RIGHT_COMMAND, CMD);
         assert_eq!(release(&mut g, RIGHT_COMMAND, 0), None);
+    }
+
+    #[test]
+    fn caps_lock_flags_event_spoils_candidate_and_the_next_tap_recovers() {
+        let mut g = ModifierGesture::new();
+        assert_eq!(g.on_flags_changed(RIGHT_COMMAND, CMD), None);
+        assert_eq!(g.on_flags_changed(CAPS_LOCK, CMD | 0x0001_0000), None);
+        assert_eq!(
+            release(&mut g, RIGHT_COMMAND, 0x0001_0000),
+            None,
+            "Caps Lock FlagsChanged must invalidate the candidate"
+        );
+
+        assert_eq!(g.on_flags_changed(RIGHT_COMMAND, CMD | 0x0001_0000), None);
+        assert_eq!(
+            release(&mut g, RIGHT_COMMAND, 0x0001_0000),
+            Some(Hotkey::RightCommand),
+            "a fresh tap must still work with Caps Lock toggled on"
+        );
     }
 
     #[test]
@@ -614,10 +641,5 @@ mod tests {
         assert!(mouse.consume_up(Left));
         assert_eq!(mouse.pending_up(), None);
         assert!(!mouse.consume_up(Left));
-
-        mouse.opened(Right);
-        mouse.reset_after_gap();
-        assert!(!mouse.consume_up(Right));
-        assert_eq!(mouse.pending_up(), None);
     }
 }

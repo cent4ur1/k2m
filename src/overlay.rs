@@ -64,6 +64,29 @@ fn effective_opacity(value: f32) -> f32 {
     }
 }
 
+/// Native whole-window fade envelope, from fully transparent to fully opaque.
+/// Backdrop opacity is painted separately, so the two factors multiply instead
+/// of making the entrance twice as fast or dimming the settled overlay.
+fn fade_at(animate: bool, opened_at: Instant, now: Instant) -> (f32, bool) {
+    if !animate {
+        return (1.0, false);
+    }
+    let elapsed = now
+        .checked_duration_since(opened_at)
+        .unwrap_or_default()
+        .as_secs_f32();
+    let raw = (elapsed / FADE_SECONDS).clamp(0.0, 1.0);
+    // Ease-out cubic.
+    (1.0 - (1.0 - raw).powi(3), raw < 1.0)
+}
+
+/// The AppKit layer's opacity for this overlay session. The live renderer
+/// paints at full entrance ease and AppKit applies this envelope to the whole
+/// window; the configured backdrop opacity remains in the painted colours.
+pub fn window_alpha(config: &Config, opened_at: Instant, now: Instant) -> f32 {
+    fade_at(config.animate, opened_at, now).0
+}
+
 fn column_tint(column: u8) -> Color32 {
     COLUMN_TINTS
         .get(column as usize)
@@ -81,21 +104,15 @@ pub fn show(ui: &mut Ui, frame: &OverlayFrame) -> bool {
     let full = Rect::from_min_size(Pos2::ZERO, size);
     let painter = ui.painter().with_clip_rect(full);
 
-    let elapsed = frame.opened_at.elapsed().as_secs_f32();
-    let raw = if frame.config.animate {
-        (elapsed / FADE_SECONDS).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    // Ease-out cubic.
-    let ease = 1.0 - (1.0 - raw).powi(3);
-    let animating = raw < 1.0;
+    let (_, animating) = fade_at(frame.config.animate, frame.opened_at, Instant::now());
 
     if size.x <= 0.0 || size.y <= 0.0 {
         return animating;
     }
 
-    render_overlay(&painter, full, &frame.config, frame.sequence, ease);
+    // AppKit supplies the entrance fade for the mapped window. Keep the
+    // painted layer at ease 1.0 so it is not faded a second time.
+    render_overlay(&painter, full, &frame.config, frame.sequence, 1.0);
     animating
 }
 
@@ -326,5 +343,68 @@ impl SubgridPainter<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn native_fade_is_an_eased_monotone_envelope() {
+        let start = Instant::now();
+        let (alpha, animating) = fade_at(true, start, start - Duration::from_millis(5));
+        assert_eq!((alpha, animating), (0.0, true));
+        assert_eq!(fade_at(true, start, start), (0.0, true));
+
+        let (half, animating) = fade_at(true, start, start + Duration::from_millis(90));
+        assert!((half - 0.875).abs() < 1e-5, "unexpected midpoint: {half}");
+        assert!(animating);
+
+        let (end, animating) = fade_at(true, start, start + Duration::from_millis(180));
+        assert_eq!((end, animating), (1.0, false));
+        assert_eq!(
+            fade_at(true, start, start + Duration::from_secs(1)),
+            (1.0, false)
+        );
+    }
+
+    #[test]
+    fn disabling_fade_maps_fully_opaque_at_every_time() {
+        let start = Instant::now();
+        let config = Config {
+            animate: false,
+            ..Config::default()
+        };
+        assert_eq!(window_alpha(&config, start, start), 1.0);
+        assert_eq!(
+            fade_at(false, start, start - Duration::from_secs(1)),
+            (1.0, false)
+        );
+    }
+
+    #[test]
+    fn native_fade_is_independent_of_backdrop_opacity() {
+        let start = Instant::now();
+        let midpoint = start + Duration::from_millis(90);
+        let low = Config {
+            scrim_opacity: 0.10,
+            ..Config::default()
+        };
+        let high = Config {
+            scrim_opacity: 0.96,
+            ..Config::default()
+        };
+        let alpha = window_alpha(&low, start, midpoint);
+        assert_eq!(alpha, window_alpha(&high, start, midpoint));
+        assert_eq!(
+            window_alpha(&low, start, start + Duration::from_secs(1)),
+            1.0
+        );
+        assert_eq!(
+            window_alpha(&high, start, start + Duration::from_secs(1)),
+            1.0
+        );
     }
 }

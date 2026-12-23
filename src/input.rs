@@ -134,6 +134,7 @@ fn key_label(key: char) -> String {
 /// Invalid or repeated keys are rejected without changing the selection.
 /// `Backspace` removes the subcell, then the row, then the column, returning
 /// [`InputResult::None`] when there is nothing left to remove.
+#[cfg(test)]
 pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
     press_for_mode(sequence, key, ClickMode::Standard, ClickButton::Left)
 }
@@ -199,8 +200,12 @@ pub fn press_for_mode(
                                 ClickButton::Left => Action::LeftClick,
                                 ClickButton::Right => Action::RightClick,
                             }),
-                            ClickMode::Standard if upper == 'G' => InputResult::Action(Action::LeftClick),
-                            ClickMode::Standard if upper == 'H' => InputResult::Action(Action::RightClick),
+                            ClickMode::Standard if upper == 'G' => {
+                                InputResult::Action(Action::LeftClick)
+                            }
+                            ClickMode::Standard if upper == 'H' => {
+                                InputResult::Action(Action::RightClick)
+                            }
                             ClickMode::Standard => InputResult::Updated,
                         }
                     }
@@ -279,7 +284,10 @@ mod tests {
                     'H' => InputResult::Action(Action::RightClick),
                     _ => InputResult::Updated,
                 };
-                assert_eq!(press_for_mode(&mut seq, Key::Char(key), ClickMode::Standard, button), expected);
+                assert_eq!(
+                    press_for_mode(&mut seq, Key::Char(key), ClickMode::Standard, button),
+                    expected
+                );
                 assert_eq!(seq.subcell, Some((subcolumn, subrow)));
                 assert_eq!(seq.subcell_letter(), Some(key));
                 assert!(seq.is_action_ready());
@@ -294,8 +302,15 @@ mod tests {
                 let mut seq = Sequence::default();
                 feed(&mut seq, "A/");
                 let (subcolumn, subrow) = subcell_for_key(key).unwrap();
-                let expected = if button == ClickButton::Left { Action::LeftClick } else { Action::RightClick };
-                assert_eq!(press_for_mode(&mut seq, Key::Char(key), ClickMode::Quick, button), InputResult::Action(expected));
+                let expected = if button == ClickButton::Left {
+                    Action::LeftClick
+                } else {
+                    Action::RightClick
+                };
+                assert_eq!(
+                    press_for_mode(&mut seq, Key::Char(key), ClickMode::Quick, button),
+                    InputResult::Action(expected)
+                );
                 assert_eq!(seq.subcell, Some((subcolumn, subrow)));
                 assert!(seq.is_action_ready());
             }
@@ -306,11 +321,18 @@ mod tests {
         for mode in [ClickMode::Standard, ClickMode::Quick] {
             for button in ClickButton::ALL {
                 for key in [Key::Space, Key::Enter, Key::Backspace, Key::Escape] {
-                    let mut staged = Sequence { column: Some(2), row: Some(4), subcell: None };
+                    let mut staged = Sequence {
+                        column: Some(2),
+                        row: Some(4),
+                        subcell: None,
+                    };
                     let got = press_for_mode(&mut staged, key, mode, button);
                     match key {
                         Key::Escape => assert_eq!(got, InputResult::Dismiss),
-                        Key::Backspace => assert_eq!((got, staged.subcell, staged.row, staged.column), (InputResult::Updated, None, None, Some(2))),
+                        Key::Backspace => assert_eq!(
+                            (got, staged.subcell, staged.row, staged.column),
+                            (InputResult::Updated, None, None, Some(2))
+                        ),
                         _ => assert!(matches!(got, InputResult::Rejected(_))),
                     }
                 }
@@ -324,7 +346,11 @@ mod tests {
             let key = action.key().chars().next().unwrap();
             let mut seq = Sequence::default();
             feed(&mut seq, "AQ");
-            let expected = if matches!(action, Action::LeftClick | Action::RightClick) { InputResult::Action(action) } else { InputResult::Updated };
+            let expected = if matches!(action, Action::LeftClick | Action::RightClick) {
+                InputResult::Action(action)
+            } else {
+                InputResult::Updated
+            };
             assert_eq!(press(&mut seq, Key::Char(key)), expected);
             assert!(seq.subcell.is_some());
         }
@@ -371,7 +397,10 @@ mod tests {
             ));
             assert_eq!(coordinate, before, "incomplete selection is untouched");
             let third = press(&mut coordinate, Key::Char(key));
-            assert!(matches!(third, InputResult::Updated | InputResult::Action(_)));
+            assert!(matches!(
+                third,
+                InputResult::Updated | InputResult::Action(_)
+            ));
             assert_eq!(coordinate.subcell, subcell_for_key(key));
             assert!(coordinate.is_action_ready());
 

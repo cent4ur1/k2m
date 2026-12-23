@@ -4,7 +4,6 @@
 //! hover and Quick click are unavailable until a native backend exists.
 
 use super::Shared;
-use crate::action::Action;
 use crate::grid::DisplayRect;
 use crate::state::DisplayInfo;
 
@@ -28,7 +27,9 @@ pub fn start(shared: Shared) {
 
 /// No native worker owns resources in the preview-only stub.
 pub fn shutdown() {}
-pub fn take_quit_request() -> bool { false }
+pub fn take_quit_request() -> bool {
+    false
+}
 
 pub fn pointer_location() -> Option<(f64, f64)> {
     None
@@ -57,11 +58,12 @@ pub fn request_accessibility_prompt() {}
 
 pub fn open_accessibility_settings() {}
 
-pub fn perform_action(_action: Action, _x: f64, _y: f64) -> Result<(), String> {
-    Err("Keyboard to Mouse native input is unavailable on this operating system.".to_owned())
+pub fn configure_overlay_window(
+    _visible: bool,
+    _target: Option<crate::grid::DisplayRect>,
+    _alpha: f32,
+) {
 }
-
-pub fn configure_overlay_window(_visible: bool, _target: Option<crate::grid::DisplayRect>) {}
 
 pub fn bring_app_to_front() {}
 

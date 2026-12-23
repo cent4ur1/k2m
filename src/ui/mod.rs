@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use egui::{ViewportBuilder, ViewportCommand, ViewportId};
 
 use crate::config::Config;
-use crate::hover::HoverDirection;
+use crate::hover::{HoverBindings, HoverDirection};
 use crate::input::Sequence;
 use crate::overlay::{self, OverlayFrame};
 use crate::platform::{self, Shared};
@@ -134,13 +134,17 @@ impl K2mApp {
     /// Called by settings pages whenever the user edits a preference. Updates
     /// the shared state (so the input thread sees it immediately) and either
     /// saves now or schedules a debounced save.
-    pub(crate) fn config_changed(&mut self, ctx: &egui::Context, immediate: bool) {
-        if let Err(error) = self.config.validate_edit() {
+    pub(crate) fn config_changed(&mut self, ctx: &egui::Context, immediate: bool) -> bool {
+        if let Err(error) = self
+            .config
+            .validate_edit()
+            .and_then(|()| self.validate_hover_drafts())
+        {
             log::warn!("Refusing invalid settings edit: {error}");
             self.config = self.last_valid_config.clone();
             self.config_error = Some(error);
             ctx.request_repaint();
-            return;
+            return false;
         }
         self.config_error = None;
         let previous = self.last_valid_config.clone();
@@ -169,6 +173,20 @@ impl K2mApp {
         }
         notify(&ctx_opt);
         ctx.request_repaint();
+        true
+    }
+
+    /// Check the text currently visible in Settings, not just the last
+    /// accepted bindings. This keeps an unrelated control from accepting an
+    /// edit or clearing the validation error while a draft is still invalid.
+    pub(crate) fn validate_hover_drafts(&self) -> Result<(), String> {
+        HoverBindings {
+            up: self.hover_binding_drafts[0].clone(),
+            left: self.hover_binding_drafts[1].clone(),
+            down: self.hover_binding_drafts[2].clone(),
+            right: self.hover_binding_drafts[3].clone(),
+        }
+        .validate_all()
     }
 
     fn flush_save(&mut self) {
@@ -199,15 +217,6 @@ impl K2mApp {
         };
         notify(&ctx_opt);
         ctx.request_repaint();
-    }
-
-    pub(crate) fn dismiss_overlay(&mut self) {
-        let ctx_opt = {
-            let mut state = self.shared.lock().unwrap();
-            state.dismiss_overlay();
-            state.repaint_ctx()
-        };
-        notify(&ctx_opt);
     }
 
     /// Re-read Accessibility trust and the display list right now.
@@ -513,6 +522,13 @@ impl eframe::App for K2mApp {
         let shared = self.shared.clone();
         let capture_handle = self.capture.clone();
         let session_for_view = session.clone();
+        let alpha = session
+            .as_ref()
+            .map(|session| {
+                let config = shared.lock().unwrap().config.clone();
+                overlay::window_alpha(&config, session.opened_at, Instant::now())
+            })
+            .unwrap_or(1.0);
 
         ctx.show_viewport_deferred(overlay_viewport_id(), builder, move |ui, _class| {
             let Some(session) = &session_for_view else {
@@ -553,9 +569,14 @@ impl eframe::App for K2mApp {
             }
         });
 
-        // AppKit window glue: raise the overlay above full-screen apps and keep
-        // it click-through. Runs on the main thread, right where we are.
-        platform::configure_overlay_window(visible, session.as_ref().map(|s| s.display.rect));
+        // AppKit window glue: raise the overlay above full-screen apps, keep it
+        // click-through, and apply the whole-window fade during its entrance.
+        // Backdrop opacity is already part of the painted egui frame.
+        platform::configure_overlay_window(
+            visible,
+            session.as_ref().map(|s| s.display.rect),
+            alpha,
+        );
 
         // While the overlay is open, keep the grace period of its fade-in fed.
         let capture_running = self
