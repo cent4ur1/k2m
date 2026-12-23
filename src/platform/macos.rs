@@ -424,32 +424,36 @@ fn hotkey_flag(hotkey: Hotkey) -> CGEventFlags {
 
 fn map_key(keycode: u16) -> Option<Key> {
     Some(match keycode {
-        KeyCode::ANSI_A => Key::Letter('A'),
-        KeyCode::ANSI_B => Key::Letter('B'),
-        KeyCode::ANSI_C => Key::Letter('C'),
-        KeyCode::ANSI_D => Key::Letter('D'),
-        KeyCode::ANSI_E => Key::Letter('E'),
-        KeyCode::ANSI_F => Key::Letter('F'),
-        KeyCode::ANSI_G => Key::Letter('G'),
-        KeyCode::ANSI_H => Key::Letter('H'),
-        KeyCode::ANSI_I => Key::Letter('I'),
-        KeyCode::ANSI_J => Key::Letter('J'),
-        KeyCode::ANSI_K => Key::Letter('K'),
-        KeyCode::ANSI_L => Key::Letter('L'),
-        KeyCode::ANSI_M => Key::Letter('M'),
-        KeyCode::ANSI_N => Key::Letter('N'),
-        KeyCode::ANSI_O => Key::Letter('O'),
-        KeyCode::ANSI_P => Key::Letter('P'),
-        KeyCode::ANSI_Q => Key::Letter('Q'),
-        KeyCode::ANSI_R => Key::Letter('R'),
-        KeyCode::ANSI_S => Key::Letter('S'),
-        KeyCode::ANSI_T => Key::Letter('T'),
-        KeyCode::ANSI_U => Key::Letter('U'),
-        KeyCode::ANSI_V => Key::Letter('V'),
-        KeyCode::ANSI_W => Key::Letter('W'),
-        KeyCode::ANSI_X => Key::Letter('X'),
-        KeyCode::ANSI_Y => Key::Letter('Y'),
-        KeyCode::ANSI_Z => Key::Letter('Z'),
+        KeyCode::ANSI_A => Key::Char('A'),
+        KeyCode::ANSI_B => Key::Char('B'),
+        KeyCode::ANSI_C => Key::Char('C'),
+        KeyCode::ANSI_D => Key::Char('D'),
+        KeyCode::ANSI_E => Key::Char('E'),
+        KeyCode::ANSI_F => Key::Char('F'),
+        KeyCode::ANSI_G => Key::Char('G'),
+        KeyCode::ANSI_H => Key::Char('H'),
+        KeyCode::ANSI_I => Key::Char('I'),
+        KeyCode::ANSI_J => Key::Char('J'),
+        KeyCode::ANSI_K => Key::Char('K'),
+        KeyCode::ANSI_L => Key::Char('L'),
+        KeyCode::ANSI_M => Key::Char('M'),
+        KeyCode::ANSI_N => Key::Char('N'),
+        KeyCode::ANSI_O => Key::Char('O'),
+        KeyCode::ANSI_P => Key::Char('P'),
+        KeyCode::ANSI_Q => Key::Char('Q'),
+        KeyCode::ANSI_R => Key::Char('R'),
+        KeyCode::ANSI_S => Key::Char('S'),
+        KeyCode::ANSI_T => Key::Char('T'),
+        KeyCode::ANSI_U => Key::Char('U'),
+        KeyCode::ANSI_V => Key::Char('V'),
+        KeyCode::ANSI_W => Key::Char('W'),
+        KeyCode::ANSI_X => Key::Char('X'),
+        KeyCode::ANSI_Y => Key::Char('Y'),
+        KeyCode::ANSI_Z => Key::Char('Z'),
+        KeyCode::ANSI_SEMICOLON => Key::Char(';'),
+        KeyCode::ANSI_COMMA => Key::Char(','),
+        KeyCode::ANSI_PERIOD => Key::Char('.'),
+        KeyCode::ANSI_SLASH => Key::Char('/'),
         KeyCode::SPACE => Key::Space,
         KeyCode::RETURN | KeyCode::ANSI_KEYPAD_ENTER => Key::Enter,
         KeyCode::DELETE => Key::Backspace,
@@ -574,23 +578,34 @@ fn handle_key_down(shared: &Shared, local: &LocalTapState, event: &CGEvent) -> C
                 state.dismiss_overlay();
             }
             InputResult::Action(action) => {
-                let show_sidebar = state.config.show_sidebar;
-                if let Some(session) = state.overlay.take() {
+                // An action key only maps to a physical target when the third
+                // key has highlighted a subcell. Take the session before
+                // reporting the final coordinate for that exact subcell.
+                if let (Some(column), Some(row), Some((subcolumn, subrow))) = (
+                    state.sequence.column,
+                    state.sequence.row,
+                    state.sequence.subcell,
+                ) && let Some(session) = state.overlay.take()
+                {
                     let layout = overlay_layout(
                         session.display.rect.width as f32,
                         session.display.rect.height as f32,
-                        show_sidebar,
                     );
-                    if let (Some(column), Some(row)) = (state.sequence.column, state.sequence.row) {
-                        let (x, y) = target_point(&session.display.rect, &layout, column, row);
-                        to_run = Some((
-                            action,
-                            x,
-                            y,
-                            state.sequence.coordinate_label(),
-                            session.display.name.clone(),
-                        ));
-                    }
+                    let (x, y) = target_point(
+                        &session.display.rect,
+                        &layout,
+                        column,
+                        row,
+                        subcolumn,
+                        subrow,
+                    );
+                    to_run = Some((
+                        action,
+                        x,
+                        y,
+                        state.sequence.selection_label(),
+                        session.display.name.clone(),
+                    ));
                 }
                 state.reset_input();
             }

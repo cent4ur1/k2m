@@ -82,40 +82,6 @@ pub fn paint_keycap(
     );
 }
 
-/// Soft radial light built from a triangle fan. `inner` is at the centre,
-/// `outer` at the rim. Shared by the overlay bloom and the settings preview.
-pub fn radial_glow(
-    painter: &egui::Painter,
-    center: Pos2,
-    radius: f32,
-    inner: Color32,
-    outer: Color32,
-    segments: usize,
-) {
-    use egui::epaint::{Mesh, Vertex, WHITE_UV};
-
-    let mut mesh = Mesh::default();
-    mesh.vertices.push(Vertex {
-        pos: center,
-        uv: WHITE_UV,
-        color: inner,
-    });
-    for i in 0..segments {
-        let angle = i as f32 / segments as f32 * std::f32::consts::TAU;
-        mesh.vertices.push(Vertex {
-            pos: center + vec2(angle.cos(), angle.sin()) * radius,
-            uv: WHITE_UV,
-            color: outer,
-        });
-    }
-    for i in 0..segments {
-        let a = 1 + i as u32;
-        let b = 1 + ((i + 1) % segments) as u32;
-        mesh.indices.extend_from_slice(&[0, a, b]);
-    }
-    painter.add(egui::Shape::mesh(mesh));
-}
-
 // ---------------------------------------------------------------------------
 // Vector icons
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ use egui::{
 
 use crate::action::Action;
 use crate::config::{Accent, Config, Hotkey};
+use crate::overlay;
 use crate::platform;
 use crate::theme::{self, accent_color};
 use crate::ui::page::Page;
@@ -642,19 +643,19 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
 
     group_label(ui, "QUICK START");
     card(ui, |ui| {
-        card_title(ui, "Three steps to any pixel");
+        card_title(ui, "Column, row, then subcell");
         let steps: [(&str, &str); 3] = [
             (
                 "Summon the grid",
-                "Press the hotkey once. The grid opens on the display where your pointer is, and the first letter goes to the column.",
+                "Press the hotkey once. The grid opens on the display under your pointer; your first key picks a column across A\u{2013};.",
             ),
             (
-                "Pick column, then row",
-                "Columns run A\u{2013}Z left to right, rows run A\u{2013}Z top to bottom. For M A, press M first, then A.",
+                "Narrow with a row, then a subcell",
+                "Rows run Q\u{2013}/ top to bottom. After the row, the chosen cell opens into a 3 \u{00D7} 10 subgrid. Your third key highlights one subcell.",
             ),
             (
-                "Choose an action",
-                "G clicks left, H clicks right, Space only moves. Backspace steps back a letter; Esc closes the grid.",
+                "Act once the subcell is highlighted",
+                "Only then does a fourth key act: G left-click, H right-click, D double, T triple, M middle, B back, F forward. Space or Enter moves to the subcell without clicking. Backspace steps back subcell, row, then column; Esc closes.",
             ),
         ];
         for (index, (title, desc)) in steps.iter().enumerate() {
@@ -692,11 +693,11 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             para(ui, "Corners:", theme::font_regular(12.0), theme::TEXT_MUTED);
             keycap(ui, "A", 24.0, 24.0, accent, true);
-            keycap(ui, "A", 24.0, 24.0, accent, true);
+            keycap(ui, "Q", 24.0, 24.0, accent, true);
             para(ui, "top-left", theme::font_regular(12.0), theme::TEXT_MUTED);
             para(ui, "\u{00B7}", theme::font_regular(12.0), theme::TEXT_FAINT);
-            keycap(ui, "Z", 24.0, 24.0, accent, true);
-            keycap(ui, "Z", 24.0, 24.0, accent, true);
+            keycap(ui, ";", 24.0, 24.0, accent, true);
+            keycap(ui, "/", 24.0, 24.0, accent, true);
             para(
                 ui,
                 "bottom-right",
@@ -726,8 +727,10 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                     };
                     let desc = if open {
                         "The grid is open. Press Esc or the hotkey to close it, or use the button."
+                    } else if !app.config.enabled {
+                        "K2M is paused. Turn on Enable K2M above to open the grid."
                     } else {
-                        "Open the grid on the display under your pointer. It stays click-through; press Esc to close."
+                        "Open the grid on the display under your pointer. It is intended to stay click-through and non-activating; press Esc to close."
                     };
                     para(ui, title, theme::font_medium(13.5), theme::TEXT);
                     para(ui, desc, theme::font_regular(12.5), theme::TEXT_MUTED);
@@ -740,7 +743,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                 } else {
                     ButtonKind::Primary
                 };
-                clicked = widgets::button(ui, label, kind, accent, true).clicked();
+                clicked = widgets::button(ui, label, kind, accent, open || app.config.enabled).clicked();
             });
         });
         if clicked {
@@ -802,7 +805,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             ui.add_space(4.0);
             callout(
                 ui,
-                "Accessibility is granted and the keyboard listener is starting up.",
+                "Accessibility is granted. The keyboard listener is starting up or awaiting installation; active input handling is not yet confirmed.",
                 accent,
                 Icon::Info,
             );
@@ -814,7 +817,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
 // Appearance
 // ---------------------------------------------------------------------------
 
-fn page_appearance(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
+fn page_appearance(ui: &mut Ui, app: &mut K2mApp, _snap: &Snapshot) {
     let accent = accent_color(app.config.accent);
 
     group_label(ui, "ACCENT");
@@ -832,7 +835,7 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         });
         para(
             ui,
-            "Drives the selected cell, the glowing highlight and primary buttons.",
+            "Sets the colour of settings buttons, the envelope slider and the accent swatches. The overlay keeps its own mirrored staging tints.",
             theme::font_regular(12.5),
             theme::TEXT_MUTED,
         );
@@ -858,9 +861,14 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
 
     group_label(ui, "OVERLAY");
     card(ui, |ui| {
-        // Scrim opacity slider ------------------------------------------------
+        // Backdrop opacity slider ---------------------------------------------
         ui.horizontal(|ui| {
-            para(ui, "Scrim opacity", theme::font_medium(13.5), theme::TEXT);
+            para(
+                ui,
+                "Backdrop opacity",
+                theme::font_medium(13.5),
+                theme::TEXT,
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 para(
                     ui,
@@ -872,290 +880,46 @@ fn page_appearance(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         });
         para(
             ui,
-            "How strongly the desktop is dimmed behind the grid.",
+            "How strongly the configured backdrop colour and mirrored tints cover the desktop behind the grid.",
             theme::font_regular(12.5),
             theme::TEXT_MUTED,
         );
         ui.add_space(4.0);
         let mut opacity = app.config.scrim_opacity;
-        if widgets::slider(ui, &mut opacity, 0.55..=0.96, accent) {
+        if widgets::slider(ui, &mut opacity, 0.10..=0.96, accent) {
             app.config.scrim_opacity = opacity;
             app.config_changed(ui.ctx(), false);
         }
         hairline(ui);
         if setting_toggle(
             ui,
-            "Show sidebar legend",
-            "Coordinate tiles, live hints and the action keys beside the grid. Hidden automatically on displays narrower than 960 points.",
-            &mut app.config.show_sidebar,
-            accent,
-        ) {
-            app.config_changed(ui.ctx(), true);
-        }
-        hairline(ui);
-        if setting_toggle(
-            ui,
             "Fade-in animation",
-            "Gently fade the scrim and grid in when the overlay opens.",
+            "Gently fade the backdrop, staging tints and subgrid in when the overlay opens.",
             &mut app.config.animate,
             accent,
         ) {
             app.config_changed(ui.ctx(), true);
         }
-        hairline(ui);
-        if setting_toggle(
-            ui,
-            "Accent bloom",
-            "Soft glow around the selected cell, plus a faint crosshair across the grid.",
-            &mut app.config.bloom,
-            accent,
-        ) {
-            app.config_changed(ui.ctx(), true);
-        }
     });
 
-    group_label(ui, "PREVIEW");
+    group_label(ui, "ILLUSTRATION");
     card(ui, |ui| {
-        ui.horizontal(|ui| {
-            para(ui, "Live preview", theme::font_medium(13.5), theme::TEXT);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                para(
-                    ui,
-                    app.config.hotkey.label(),
-                    theme::font_mono_bold(11.0),
-                    theme::TEXT_MUTED,
-                );
-            });
-        });
+        para(ui, "Overlay styling", theme::font_medium(13.5), theme::TEXT);
+        para(
+            ui,
+            "Illustrative preview: D / D, subcell (4,1). It does not follow your keyboard selection.",
+            theme::font_regular(12.5),
+            theme::TEXT_MUTED,
+        );
         ui.add_space(4.0);
-        paint_preview(ui, &app.config);
-        let _ = snap;
+        let aspect = 0.58;
+        let width = (ui.available_width() * 0.42)
+            .clamp(170.0, 300.0)
+            .min(ui.available_width().max(1.0))
+            .min(ui.available_height().max(1.0) / aspect);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, width * aspect), Sense::hover());
+        overlay::preview(ui.painter(), rect, &app.config);
     });
-}
-
-/// A miniature, purely decorative overlay rendered with the current settings.
-fn paint_preview(ui: &mut Ui, config: &Config) {
-    let accent = accent_color(config.accent);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 190.0), Sense::hover());
-    let painter = ui.painter().clone();
-    let radius = CornerRadius::same(14);
-
-    painter.rect_filled(
-        rect,
-        radius,
-        theme::with_alpha(theme::SCRIM, config.scrim_opacity),
-    );
-    painter.rect_stroke(
-        rect,
-        radius,
-        Stroke::new(1.0, theme::white(0.07)),
-        StrokeKind::Inside,
-    );
-
-    let show_sidebar = config.show_sidebar && rect.width() >= 520.0;
-    let pad = 16.0;
-    let sidebar_w = if show_sidebar { 150.0 } else { 0.0 };
-    let gap = if show_sidebar { 18.0 } else { 0.0 };
-    let area_w = rect.width() - pad * 2.0 - sidebar_w - gap;
-    let side = (rect.height() - pad * 2.0).min(area_w).clamp(80.0, 160.0);
-    let grid_x = rect.left() + pad + (area_w - side) * 0.5;
-    let grid_y = rect.top() + (rect.height() - side) * 0.5;
-    let cols = 10;
-    let rows = 8;
-    let cell = side / cols as f32;
-
-    widgets::radial_glow(
-        &painter,
-        pos2(grid_x + side * 0.5, grid_y + side * 0.5),
-        side * 0.72,
-        theme::with_alpha(accent, 0.07),
-        theme::with_alpha(accent, 0.0),
-        48,
-    );
-
-    let selected = (7u8, 2u8);
-    if config.bloom {
-        let center = pos2(
-            grid_x + (selected.0 as f32 + 0.5) * cell,
-            grid_y + (selected.1 as f32 + 0.5) * cell,
-        );
-        widgets::radial_glow(
-            &painter,
-            center,
-            cell * 3.2,
-            theme::with_alpha(accent, 0.34),
-            theme::with_alpha(accent, 0.0),
-            40,
-        );
-    }
-
-    let gap_px = (cell * 0.09).max(1.2);
-    let cell_radius = CornerRadius::same((cell * 0.20).clamp(2.0, 5.0) as u8);
-    for r in 0..rows {
-        for c in 0..cols {
-            let cell_rect = Rect::from_min_size(
-                pos2(grid_x + c as f32 * cell, grid_y + r as f32 * cell),
-                vec2(cell, cell),
-            )
-            .shrink(gap_px);
-            let in_col = c as u8 == selected.0;
-            let in_row = r as u8 == selected.1;
-            let is_selected = in_col && in_row;
-            let (fill, stroke) = if is_selected {
-                (accent, theme::with_alpha(Color32::WHITE, 0.45))
-            } else if in_col || in_row {
-                (
-                    theme::with_alpha(accent, 0.16),
-                    theme::with_alpha(accent, 0.32),
-                )
-            } else {
-                (theme::white(0.035), theme::white(0.06))
-            };
-            painter.rect_filled(cell_rect, cell_radius, fill);
-            painter.rect_stroke(
-                cell_rect,
-                cell_radius,
-                Stroke::new(1.0, stroke),
-                StrokeKind::Inside,
-            );
-        }
-    }
-
-    // Column / row ticks under the grid mimic the overlay labels.
-    let label_font = theme::font_mono((cell * 0.52).clamp(7.0, 10.0));
-    for c in 0..cols {
-        let color = if c as u8 == selected.0 {
-            accent
-        } else {
-            theme::TEXT_FAINT
-        };
-        painter.text(
-            pos2(grid_x + (c as f32 + 0.5) * cell, grid_y + side + 7.0),
-            Align2::CENTER_CENTER,
-            (b'A' + c as u8) as char,
-            label_font.clone(),
-            color,
-        );
-    }
-    for r in 0..rows {
-        let color = if r as u8 == selected.1 {
-            accent
-        } else {
-            theme::TEXT_FAINT
-        };
-        painter.text(
-            pos2(grid_x - 8.0, grid_y + (r as f32 + 0.5) * cell),
-            Align2::CENTER_CENTER,
-            (b'A' + r as u8) as char,
-            label_font.clone(),
-            color,
-        );
-    }
-
-    // Mini sidebar --------------------------------------------------------------
-    if show_sidebar {
-        let sb = Rect::from_min_size(
-            pos2(rect.right() - pad - sidebar_w, rect.top() + pad - 2.0),
-            vec2(sidebar_w, rect.height() - pad * 2.0 + 4.0),
-        );
-        painter.rect_filled(
-            sb,
-            CornerRadius::same(12),
-            theme::with_alpha(theme::SURFACE, 0.95),
-        );
-        painter.rect_stroke(
-            sb,
-            CornerRadius::same(12),
-            Stroke::new(1.0, theme::white(0.08)),
-            StrokeKind::Inside,
-        );
-        widgets::paint_logo(
-            &painter,
-            Rect::from_min_size(pos2(sb.left() + 12.0, sb.top() + 11.0), vec2(16.0, 16.0)),
-            accent,
-            1.0,
-        );
-        painter.text(
-            pos2(sb.left() + 34.0, sb.top() + 19.0),
-            Align2::LEFT_CENTER,
-            "K2M",
-            theme::font_bold(10.5),
-            theme::TEXT,
-        );
-        let tile_w = (sidebar_w - 24.0 - 8.0) * 0.5;
-        let tile_y = sb.top() + 38.0;
-        for (i, letter) in [Some('H'), Some('C')].iter().enumerate() {
-            let tile = Rect::from_min_size(
-                pos2(sb.left() + 12.0 + i as f32 * (tile_w + 8.0), tile_y),
-                vec2(tile_w, 40.0),
-            );
-            painter.rect_filled(tile, CornerRadius::same(8), theme::with_alpha(accent, 0.12));
-            painter.rect_stroke(
-                tile,
-                CornerRadius::same(8),
-                Stroke::new(1.0, theme::with_alpha(accent, 0.42)),
-                StrokeKind::Inside,
-            );
-            painter.text(
-                tile.center(),
-                Align2::CENTER_CENTER,
-                letter.unwrap_or('·').to_string(),
-                theme::font_mono_bold(18.0),
-                accent,
-            );
-        }
-        // Action rows: the first two highlighted, the rest subdued.
-        let row_y = tile_y + 50.0;
-        let row_h = ((sb.bottom() - 12.0 - row_y) / 5.0).clamp(14.0, 24.0);
-        for i in 0..5 {
-            let y = row_y + i as f32 * row_h;
-            let w = if i < 2 { 36.0 } else { row_h - 4.0 };
-            let key = Rect::from_min_size(pos2(sb.left() + 12.0, y + 2.0), vec2(w, row_h - 5.0));
-            let (fill, border) = if i == 0 {
-                (accent, theme::white(0.35))
-            } else if i == 1 {
-                (
-                    theme::with_alpha(accent, 0.20),
-                    theme::with_alpha(accent, 0.60),
-                )
-            } else {
-                (theme::white(0.06), theme::white(0.11))
-            };
-            painter.rect_filled(key, CornerRadius::same(4), fill);
-            painter.rect_stroke(
-                key,
-                CornerRadius::same(4),
-                Stroke::new(1.0, border),
-                StrokeKind::Inside,
-            );
-            if i < 2 {
-                painter.text(
-                    key.center(),
-                    Align2::CENTER_CENTER,
-                    if i == 0 { "G" } else { "H" },
-                    theme::font_mono_bold((row_h * 0.50).clamp(8.0, 11.0)),
-                    if i == 0 {
-                        theme::ON_ACCENT
-                    } else {
-                        theme::TEXT
-                    },
-                );
-            }
-            let bar = Rect::from_min_size(
-                pos2(key.right() + 8.0, y + row_h * 0.5 - 2.5),
-                vec2(if i < 2 { 46.0 } else { 36.0 + (i as f32 * 5.0) }, 5.0),
-            );
-            painter.rect_filled(
-                bar,
-                CornerRadius::same(3),
-                if i < 2 {
-                    theme::white(0.26)
-                } else {
-                    theme::white(0.12)
-                },
-            );
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1167,7 +931,7 @@ fn page_actions(ui: &mut Ui, app: &mut K2mApp) {
 
     group_label(
         ui,
-        "CLICK ACTIONS \u{2014} PRESS AFTER BOTH COORDINATE LETTERS",
+        "CLICK ACTIONS \u{2014} PRESS AFTER A SUBCELL IS HIGHLIGHTED",
     );
     card(ui, |ui| {
         for (index, action) in Action::CLICKS.iter().enumerate() {
@@ -1205,7 +969,7 @@ fn page_actions(ui: &mut Ui, app: &mut K2mApp) {
                 para(ui, "Move only", theme::font_medium(13.5), theme::TEXT);
                 para(
                     ui,
-                    "Glide the pointer to the chosen cell without clicking. Return works too.",
+                    "Glide the pointer to the centre of the highlighted subcell without clicking. Enter works too, and both only work when an action is ready.",
                     theme::font_regular(12.5),
                     theme::TEXT_MUTED,
                 );
@@ -1219,7 +983,7 @@ fn page_actions(ui: &mut Ui, app: &mut K2mApp) {
             (
                 "Backspace",
                 "Step back",
-                "Removes the row letter first, then the column letter.",
+                "Clears the subcell highlight first, then the row, then the column.",
             ),
             (
                 "Esc",
@@ -1227,14 +991,14 @@ fn page_actions(ui: &mut Ui, app: &mut K2mApp) {
                 "Dismisses the grid without moving the pointer or clicking.",
             ),
             (
-                "A \u{2013} Z",
-                "Coordinates & actions",
-                "The first two letters are the column and row; the third selects an action. So G and H work as coordinates first.",
+                "A; Q/ G",
+                "Coordinates & actions share keys",
+                "The letters A\u{2013}; choose the column, then Q\u{2013}/ choose the row. A third key highlights its matching subcell; the same action key acts only on a later press once that subcell is highlighted. G and H also serve as column and row keys first.",
             ),
             (
                 "Hold",
                 "No key repeat",
-                "Holding a key down only registers once, so a stray repeat can never skip a cell.",
+                "Holding a key down registers once, not repeatedly. Auto-repeat from keys consumed while open is ignored as the grid closes, so it cannot leak into the app underneath.",
             ),
         ];
         for (index, (key, title, desc)) in rows.iter().enumerate() {
@@ -1542,20 +1306,30 @@ fn page_about(ui: &mut Ui, app: &mut K2mApp) {
         ui.add_space(8.0);
         para(
             ui,
-            "K2M is a pointer for people who would rather keep their hands on the keys. One tap opens a 26 \u{00D7} 26 grid on the display you are already looking at. Two letters pick the cell; a third key decides what happens there. It is small on purpose: quick to open, quick to read, and gone the moment you are done.",
+            "K2M is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid; a third key highlights one subcell, and only then does a fourth key perform an action. The grid stays out of the way: no sidebar, legend, glow or badges.",
             theme::font_regular(13.0),
             theme::TEXT_SECONDARY,
         );
         ui.add_space(8.0);
         hairline(ui);
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let legend: [(&str, &str, &str); 3] = [
-            ("A", "A", "top-left cell \u{2014} column A, row A"),
-            ("Z", "Z", "bottom-right cell"),
+        let legend: [(&str, &str, &str); 5] = [
+            ("A", "Q", "top-left of the full grid: column A, row Q"),
+            (";", "/", "bottom-right: the tenth column, thirtieth row"),
             (
-                "M",
-                "A",
-                "column M, row A \u{2014} then press G, H or Space",
+                "D",
+                "D",
+                "that cell opens a 3 \u{00D7} 10 subgrid; a third key highlights a subcell",
+            ),
+            (
+                "G",
+                "H",
+                "fourth keys only once highlighted: G left-click, H right-click, D double",
+            ),
+            (
+                "Space",
+                "\u{21B5}",
+                "action-ready moves to the highlighted subcell centre; Backspace steps back subcell, row, column",
             ),
         ];
         for (col, row, desc) in legend {
@@ -1623,7 +1397,7 @@ fn page_about(ui: &mut Ui, app: &mut K2mApp) {
         ui.add_space(4.0);
         para(
             ui,
-            "macOS is fully supported today. The grid layout, input state machine and settings are platform independent so the remaining backends plug into the same core.",
+            "macOS has a native backend implemented, but its event tap, hotkey handling, click-through, nonactivation and physical targeting still need live validation on real displays. The grid, input state machine and settings are shared across platforms. Windows and X11 are planned; Wayland is research.",
             theme::font_regular(12.0),
             theme::TEXT_FAINT,
         );

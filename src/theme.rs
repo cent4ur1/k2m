@@ -225,13 +225,3 @@ pub fn setup(ctx: &egui::Context) {
     };
     ctx.set_visuals_of(egui::Theme::Dark, visuals);
 }
-
-/// Soft drop shadow for cards.
-pub fn card_shadow() -> Shadow {
-    Shadow {
-        offset: [0, 10],
-        blur: 28,
-        spread: 0,
-        color: Color32::from_rgba_unmultiplied(0, 0, 0, 80),
-    }
-}

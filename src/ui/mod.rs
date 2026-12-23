@@ -1,12 +1,15 @@
 //! K2M application: hosts the settings window and the deferred overlay
 //! viewport, schedules config saves, and drives the screenshot test harness.
 
+mod capture;
 pub mod page;
 pub mod settings;
 pub mod widgets;
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use capture::{
+    CaptureState, CaptureTicket, DriverAction, PixelAcceptance, ShotSpec, ShotTarget, ViewSignature,
+};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use egui::{ViewportBuilder, ViewportCommand, ViewportId};
@@ -34,27 +37,6 @@ pub struct Snapshot {
     pub last_action: Option<LastAction>,
 }
 
-/// Runs the app through every page and several overlay states, saving a PNG
-/// for each, then closes the app. Enabled with `--screenshot <dir>` or the
-/// `K2M_SHOT_DIR` environment variable.
-struct ShotRunner {
-    dir: PathBuf,
-    step: usize,
-    entered: bool,
-    requested: bool,
-    step_started: Instant,
-    restore_sidebar: bool,
-}
-
-impl ShotRunner {
-    fn advance(&mut self) {
-        self.step += 1;
-        self.entered = false;
-        self.requested = false;
-        self.step_started = Instant::now();
-    }
-}
-
 pub struct K2mApp {
     pub(crate) shared: Shared,
     pub(crate) config: Config,
@@ -65,16 +47,22 @@ pub struct K2mApp {
     pub(crate) save_error: Option<String>,
     save_due: Option<Instant>,
     last_refresh: Instant,
-    shot: Option<ShotRunner>,
-    overlay_capture: Arc<Mutex<Option<PathBuf>>>,
+    capture: Option<Arc<Mutex<CaptureState>>>,
 }
 
 impl K2mApp {
+    fn capture_guard(capture: &Arc<Mutex<CaptureState>>) -> MutexGuard<'_, CaptureState> {
+        capture.lock().unwrap_or_else(|err| {
+            log::error!("K2M screenshot state was poisoned; recovering its retained state");
+            err.into_inner()
+        })
+    }
+
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         shared: Shared,
         config: Config,
-        shot_dir: Option<PathBuf>,
+        capture: Option<Arc<Mutex<CaptureState>>>,
     ) -> Self {
         theme::setup(&cc.egui_ctx);
 
@@ -90,15 +78,6 @@ impl K2mApp {
             state.status.accessibility = trusted;
         }
 
-        let shot = shot_dir.map(|dir| ShotRunner {
-            dir,
-            step: 0,
-            entered: false,
-            requested: false,
-            step_started: Instant::now(),
-            restore_sidebar: config.show_sidebar,
-        });
-
         Self {
             shared,
             config,
@@ -109,15 +88,14 @@ impl K2mApp {
             save_error: None,
             save_due: None,
             last_refresh: Instant::now(),
-            shot,
-            overlay_capture: Arc::new(Mutex::new(None)),
+            capture,
         }
     }
 
     /// True while the screenshot harness is running; settings are never
     /// persisted to disk in that mode.
     fn capturing(&self) -> bool {
-        self.shot.is_some()
+        self.capture.is_some()
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -181,7 +159,7 @@ impl K2mApp {
             let mut state = self.shared.lock().unwrap();
             if state.overlay_is_open() {
                 state.dismiss_overlay();
-            } else {
+            } else if state.config.enabled {
                 state.open_overlay_at(pointer, true);
             }
             state.repaint_ctx()
@@ -263,157 +241,154 @@ impl K2mApp {
     }
 
     fn drive_shots(&mut self, ctx: &egui::Context) {
-        let Some(mut runner) = self.shot.take() else {
+        let Some(capture) = self.capture.clone() else {
             return;
         };
-        let elapsed = runner.step_started.elapsed().as_secs_f32();
-        let dir = runner.dir.clone();
-        let mut finished = false;
-
-        match runner.step {
-            // Settings pages -------------------------------------------------
-            0..=4 => {
-                let page = Page::ALL[runner.step];
-                if !runner.entered {
-                    self.page = page;
-                    self.scroll = 0.0;
-                    runner.entered = true;
-                }
-                if !runner.requested && elapsed >= 0.55 {
-                    runner.requested = true;
-                    let path = dir.join(format!("settings-{}.png", page.slug()));
-                    ctx.request_screenshot(move |image| save_png(&path, &image));
-                    ctx.request_repaint();
-                }
-                if elapsed >= 0.9 {
-                    runner.advance();
-                }
+        let action = Self::capture_guard(&capture).poll(Instant::now());
+        match action {
+            DriverAction::None => {}
+            DriverAction::Begin(spec) => {
+                log::info!("K2M screenshot target: {}", spec.name());
+                self.prepare_shot(&spec, ctx);
             }
-            // Overlay: empty grid ---------------------------------------------
-            5 => {
-                if !runner.entered {
-                    let pointer = platform::pointer_location();
-                    let ctx_opt = {
-                        let mut state = self.shared.lock().unwrap();
-                        state.config = self.config.clone();
-                        state.open_overlay_at(pointer, false);
-                        state.repaint_ctx()
-                    };
-                    notify(&ctx_opt);
-                    ctx.request_repaint();
-                    runner.entered = true;
-                }
-                if !runner.requested && elapsed >= 0.7 {
-                    runner.requested = true;
-                    *self.overlay_capture.lock().unwrap() = Some(dir.join("overlay-empty.png"));
-                    notify(&Some(ctx.clone()));
-                    ctx.request_repaint();
-                }
-                if elapsed >= 1.25 {
-                    runner.advance();
-                }
-            }
-            // Overlay: column chosen -------------------------------------------
-            6 => {
-                if !runner.entered {
-                    self.set_sequence(Some(12), None, ctx);
-                    runner.entered = true;
-                }
-                if !runner.requested && elapsed >= 0.4 {
-                    runner.requested = true;
-                    *self.overlay_capture.lock().unwrap() = Some(dir.join("overlay-column.png"));
-                    notify(&Some(ctx.clone()));
-                    ctx.request_repaint();
-                }
-                if elapsed >= 0.9 {
-                    runner.advance();
-                }
-            }
-            // Overlay: full coordinate selected ---------------------------------
-            7 => {
-                if !runner.entered {
-                    self.set_sequence(Some(12), Some(0), ctx);
-                    runner.entered = true;
-                }
-                if !runner.requested && elapsed >= 0.4 {
-                    runner.requested = true;
-                    *self.overlay_capture.lock().unwrap() = Some(dir.join("overlay-selected.png"));
-                    notify(&Some(ctx.clone()));
-                    ctx.request_repaint();
-                }
-                if elapsed >= 1.0 {
-                    runner.advance();
-                }
-            }
-            // Overlay: sidebar hidden, bottom-right cell ---------------------------
-            8 => {
-                if !runner.entered {
-                    self.config.show_sidebar = false;
-                    self.shared.lock().unwrap().config = self.config.clone();
-                    self.set_sequence(Some(25), Some(25), ctx);
-                    runner.entered = true;
-                }
-                if !runner.requested && elapsed >= 0.55 {
-                    runner.requested = true;
-                    *self.overlay_capture.lock().unwrap() = Some(dir.join("overlay-compact.png"));
-                    notify(&Some(ctx.clone()));
-                    ctx.request_repaint();
-                }
-                if elapsed >= 1.1 {
-                    runner.advance();
-                }
-            }
-            // Done: restore state, close the overlay, quit -------------------------
-            _ => {
-                if !runner.entered {
-                    self.config.show_sidebar = runner.restore_sidebar;
-                    let ctx_opt = {
-                        let mut state = self.shared.lock().unwrap();
-                        state.config = self.config.clone();
-                        state.dismiss_overlay();
-                        state.repaint_ctx()
-                    };
-                    notify(&ctx_opt);
-                    ctx.request_repaint();
-                    runner.entered = true;
-                }
-                if elapsed >= 0.45 {
-                    finished = true;
-                    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
-                }
+            DriverAction::Close => {
+                self.close_after_shots(ctx, &capture);
+                return;
             }
         }
-
-        if !finished {
-            self.shot = Some(runner);
+        // Saving is synchronous with respect to egui: encode without locks,
+        // then make the result a state transition before requesting more work.
+        let Some(frame) = Self::capture_guard(&capture).take_delivery() else {
+            self.schedule_capture_paint(ctx, &capture);
+            return;
+        };
+        let result = capture::save_verified_png(&frame.path, &frame.image, frame.expected_pixels);
+        if let Err(err) = &result {
+            log::error!("K2M screenshot failed: {err}");
         }
+        let action = {
+            let mut state = Self::capture_guard(&capture);
+            state.complete_delivery(frame.token, result, Instant::now());
+            state.poll(Instant::now())
+        };
+        match action {
+            DriverAction::None => {}
+            DriverAction::Begin(spec) => self.prepare_shot(&spec, ctx),
+            DriverAction::Close => {
+                self.close_after_shots(ctx, &capture);
+                return;
+            }
+        }
+        self.schedule_capture_paint(ctx, &capture);
     }
 
-    fn set_sequence(&mut self, column: Option<u8>, row: Option<u8>, ctx: &egui::Context) {
+    fn close_after_shots(&mut self, ctx: &egui::Context, capture: &Arc<Mutex<CaptureState>>) {
+        self.config.scrim_opacity = Self::capture_guard(capture).restore_opacity();
         let ctx_opt = {
-            let mut state = self.shared.lock().unwrap();
-            state.sequence.column = column;
-            state.sequence.row = row;
-            state.feedback = None;
+            let mut state = self.shared.lock().unwrap_or_else(|err| err.into_inner());
+            state.config = self.config.clone();
+            state.dismiss_overlay();
             state.repaint_ctx()
         };
         notify(&ctx_opt);
         ctx.request_repaint();
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+    }
+
+    fn schedule_capture_paint(&self, ctx: &egui::Context, capture: &Arc<Mutex<CaptureState>>) {
+        if let Some(viewport) = Self::capture_guard(capture).pending_viewport() {
+            // Poll deadlines and feed repaint requests while waiting for pixels.
+            ctx.request_repaint_of(viewport);
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+
+    fn prepare_shot(&mut self, spec: &ShotSpec, ctx: &egui::Context) {
+        match &spec.target {
+            ShotTarget::Settings(page) => {
+                self.page = *page;
+                self.scroll = 0.0;
+                {
+                    let mut state = self.shared.lock().unwrap_or_else(|err| err.into_inner());
+                    state.config = self.config.clone();
+                    state.dismiss_overlay();
+                }
+                ctx.request_repaint();
+            }
+            ShotTarget::Overlay(shot) => {
+                self.config.scrim_opacity = shot.opacity;
+                // Platform queries must not run under the shared-state lock.
+                let pointer = platform::pointer_location();
+                let ctx_opt = {
+                    let mut state = self.shared.lock().unwrap_or_else(|err| err.into_inner());
+                    state.config = self.config.clone();
+                    if state.overlay.is_none() {
+                        state.open_overlay_at(pointer, false);
+                    }
+                    state.sequence.column = shot.column;
+                    state.sequence.row = shot.row;
+                    state.sequence.subcell = shot.subcell;
+                    state.feedback = None;
+                    state.repaint_ctx()
+                };
+                notify(&ctx_opt);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Observe geometry after this viewport actually painted. Matching two
+    /// geometry samples after a settle interval is necessary, not sufficient,
+    /// for a compositor-visible result: the returned PNG is still checked.
+    pub(crate) fn observe_rendered(&self, ui: &egui::Ui, viewport: ViewportId) {
+        let Some(capture) = &self.capture else { return };
+        let signature = ui.input(|input| {
+            let info = input.viewport();
+            match (info.inner_rect, info.native_pixels_per_point) {
+                (Some(rect), Some(ppp)) => {
+                    ViewSignature::new(viewport, [rect.width(), rect.height()], ppp)
+                }
+                _ => None,
+            }
+        });
+        let ticket = Self::capture_guard(capture).observe(signature, Instant::now());
+        if let Some(ticket) = ticket {
+            self.request_delivery(ui.ctx(), ticket);
+        }
+    }
+
+    fn request_delivery(&self, ctx: &egui::Context, ticket: CaptureTicket) {
+        let Some(capture) = &self.capture else { return };
+        request_capture_delivery(ctx, capture, ticket);
     }
 }
 
-fn save_png(path: &std::path::Path, image: &egui::ColorImage) {
-    let [w, h] = image.resolution();
-    match image::save_buffer(
-        path,
-        image.as_raw(),
-        w as u32,
-        h as u32,
-        image::ColorType::Rgba8,
-    ) {
-        Ok(()) => log::info!("K2M screenshot saved to {}", path.display()),
-        Err(err) => log::error!("Could not save {}: {err}", path.display()),
-    }
+fn request_capture_delivery(
+    ctx: &egui::Context,
+    capture: &Arc<Mutex<CaptureState>>,
+    ticket: CaptureTicket,
+) {
+    let token = ticket.token();
+    let viewport = ticket.viewport();
+    let wake = ctx.clone();
+    let capture = capture.clone();
+    let callback = egui::ScreenshotCallback::new(move |image| {
+        let result = K2mApp::capture_guard(&capture).accept_pixels(token, &image);
+        if result == PixelAcceptance::ProtocolError {
+            wake.request_repaint();
+        }
+    });
+    ctx.send_viewport_cmd_to(viewport, ViewportCommand::Screenshot(callback));
+    ctx.request_repaint_of(viewport);
+    ctx.request_repaint();
+}
+
+pub(crate) fn prepare_capture_directory(dir: &std::path::Path) -> Result<(), String> {
+    capture::prepare_directory(dir)
+}
+
+pub(crate) fn new_capture(dir: &std::path::Path, restore_opacity: f32) -> CaptureState {
+    CaptureState::new(dir, restore_opacity)
 }
 
 impl eframe::App for K2mApp {
@@ -456,6 +431,11 @@ impl eframe::App for K2mApp {
 
         settings::show(ui, self, &snap);
 
+        // Only the root's own UI pass may observe the settings viewport.
+        if ctx.viewport_id() == ViewportId::ROOT {
+            self.observe_rendered(ui, ViewportId::ROOT);
+        }
+
         // Overlay viewport ------------------------------------------------------
         let session = self.shared.lock().unwrap().overlay.clone();
         let visible = session.is_some();
@@ -473,8 +453,7 @@ impl eframe::App for K2mApp {
 
         let builder = Self::overlay_builder(visible, &target, platform::OVERLAY_TITLE);
         let shared = self.shared.clone();
-        let capture = self.overlay_capture.clone();
-        let hotkey = self.config.hotkey;
+        let capture_handle = self.capture.clone();
         let session_for_view = session.clone();
 
         ctx.show_viewport_deferred(overlay_viewport_id(), builder, move |ui, _class| {
@@ -488,20 +467,28 @@ impl eframe::App for K2mApp {
             let frame = OverlayFrame {
                 display: session.display.rect,
                 opened_at: session.opened_at,
-                preview: session.preview,
                 config,
-                hotkey,
                 sequence,
-                feedback: feedback.clone(),
             };
             let animating = overlay::show(ui, &frame);
-            let feedback_fresh = feedback.as_ref().is_some_and(|f| f.is_fresh());
-
-            if let Some(path) = capture.lock().unwrap().take() {
-                let callback = egui::ScreenshotCallback::new(move |image| save_png(&path, &image));
-                ui.ctx()
-                    .send_viewport_cmd(ViewportCommand::Screenshot(callback));
+            if let Some(capture) = &capture_handle {
+                let signature = ui.input(|input| {
+                    let info = input.viewport();
+                    match (info.inner_rect, info.native_pixels_per_point) {
+                        (Some(rect), Some(ppp)) => ViewSignature::new(
+                            overlay_viewport_id(),
+                            [rect.width(), rect.height()],
+                            ppp,
+                        ),
+                        _ => None,
+                    }
+                });
+                let ticket = K2mApp::capture_guard(capture).observe(signature, Instant::now());
+                if let Some(ticket) = ticket {
+                    request_capture_delivery(ui.ctx(), capture, ticket);
+                }
             }
+            let feedback_fresh = feedback.as_ref().is_some_and(|f| f.is_fresh());
 
             if animating || feedback_fresh {
                 ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -513,7 +500,12 @@ impl eframe::App for K2mApp {
         platform::configure_overlay_window(visible, session.as_ref().map(|s| s.display.rect));
 
         // While the overlay is open, keep the grace period of its fade-in fed.
-        if let Some(session) = &session
+        let capture_running = self
+            .capture
+            .as_ref()
+            .is_none_or(|capture| Self::capture_guard(capture).outcome().is_none());
+        if capture_running
+            && let Some(session) = &session
             && session.opened_at.elapsed() < Duration::from_millis(260)
         {
             ctx.request_repaint_after(Duration::from_millis(16));
@@ -522,12 +514,15 @@ impl eframe::App for K2mApp {
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // Root window: opaque black beneath our painted background. Overlay
-        // window (transparent): fully transparent except for the scrim.
+        // window (transparent): fully transparent except for the backdrop
+        // and the grid painted over it.
         [0.0, 0.0, 0.0, 0.0]
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.save_due.is_some() && !self.capturing() {
+        if let Some(capture) = &self.capture {
+            Self::capture_guard(capture).cancel_if_running();
+        } else if self.save_due.is_some() {
             self.flush_save();
         }
     }

@@ -1,8 +1,8 @@
 //! K2M — keyboard two mouse.
 //!
-//! A keyboard-driven cursor: one modifier opens a 26 × 26 A–Z grid on the
-//! display under the pointer; two letters pick a cell and a third key clicks,
-//! right-clicks or simply moves there.
+//! A keyboard-driven cursor: one modifier opens a full-display 10 × 30 grid
+//! on the monitor under the pointer. Choose a column, row and subcell, then
+//! press an action key; nothing clicks until that fourth, action-ready step.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -32,17 +32,22 @@ USAGE:
     k2m [OPTIONS]
 
 OPTIONS:
-    --screenshot <DIR>     Render every settings page and several overlay states
-                           into PNG files in DIR, then exit. Never touches your
-                           saved settings. (Also: K2M_SHOT_DIR=<DIR>.)
+    --screenshot <DIR>     Render five settings pages and six actual overlay states
+                           into fresh PNG files in DIR, then exit with success only
+                           after validating the batch. Never reads or writes saved
+                           settings or starts the input tap. Refuses existing output
+                           names; failures and timeouts exit nonzero. (Also:
+                           K2M_SHOT_DIR=<DIR>.)
     --export-icon <FILE>   Write the 1024x1024 app icon as a PNG and exit.
     -h, --help             Show this help.
     -V, --version          Show the version.
 
 The overlay hotkey defaults to Right Command on macOS. Press it to open the
-grid on the display where the pointer is; type a column (A–Z), a row (A–Z),
-then G (left click), H (right click), D (double), T (triple), M (middle),
-B (back), F (forward) or Space (move only). Backspace steps back, Esc closes.
+grid on the display where the pointer is. Choose a column (A–;), then a row
+(Q–/) to open that cell's 3 × 10 subgrid. A third key only highlights a
+subcell. Once highlighted, G/H click left/right, D/T double/triple click,
+M/B/F middle/Back/Forward click, and Space or Enter moves without clicking.
+Backspace steps back subcell, row, then column. Esc closes without acting.
 ";
 
 enum Command {
@@ -113,15 +118,6 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
     let capturing = shot_dir.is_some();
     init_logging(capturing);
 
-    if let Some(dir) = &shot_dir {
-        std::fs::create_dir_all(dir).map_err(|err| {
-            format!(
-                "Could not create screenshot directory {}: {err}",
-                dir.display()
-            )
-        })?;
-    }
-
     let config = if capturing {
         Config::default()
     } else {
@@ -129,6 +125,15 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
     };
 
     let shared: Shared = Arc::new(Mutex::new(SharedState::new(config.clone())));
+    let capture = if let Some(dir) = &shot_dir {
+        ui::prepare_capture_directory(dir)?;
+        Some(Arc::new(Mutex::new(ui::new_capture(
+            dir,
+            config.scrim_opacity,
+        ))))
+    } else {
+        None
+    };
 
     // Start the platform backend (permission watcher + global input tap on macOS).
     // Screenshot runs drive the UI directly and stay out of the real keyboard.
@@ -149,8 +154,8 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
     };
 
     let shared_for_app = shared.clone();
-    let shot_for_app = shot_dir;
-    eframe::run_native(
+    let capture_for_app = capture.clone();
+    let native_result = eframe::run_native(
         "K2M",
         options,
         Box::new(move |cc| {
@@ -158,14 +163,44 @@ fn run(shot_dir: Option<PathBuf>) -> Result<(), String> {
                 cc,
                 shared_for_app.clone(),
                 config.clone(),
-                shot_for_app.clone(),
+                capture_for_app.clone(),
             );
-            platform::bring_app_to_front();
+            let shot_for_app = capture_for_app.is_some();
+            // Capture runs stay in the background instead of taking focus.
+            if !shot_for_app {
+                platform::bring_app_to_front();
+            }
             Ok(Box::new(app))
         }),
-    )
-    .map_err(|err| format!("K2M could not start its window: {err}"))?;
-    Ok(())
+    );
+    let native_error = native_result
+        .err()
+        .map(|err| format!("K2M could not start its window: {err}"));
+    let capture_error = capture.as_ref().and_then(|capture| {
+        let (mut state, poisoned) = match capture.lock() {
+            Ok(guard) => (guard, false),
+            Err(err) => (err.into_inner(), true),
+        };
+        state.cancel_if_running();
+        if poisoned {
+            return Some(
+                "K2M screenshot capture lock was poisoned; batch cannot be verified".to_owned(),
+            );
+        }
+        match state.outcome() {
+            Some(Ok(())) => None,
+            Some(Err(err)) => Some(err.clone()),
+            None => {
+                Some("K2M screenshot batch ended without a successful capture outcome".to_owned())
+            }
+        }
+    });
+    match (native_error, capture_error) {
+        (Some(native), Some(capture)) => Err(format!("{native} ({capture})")),
+        (Some(native), None) => Err(native),
+        (None, Some(capture)) => Err(capture),
+        (None, None) => Ok(()),
+    }
 }
 
 fn main() -> ExitCode {

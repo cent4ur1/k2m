@@ -1,6 +1,6 @@
-//! Mouse actions that can follow a completed grid coordinate.
+//! Mouse actions that can follow a chosen subgrid cell.
 
-/// What K2M should do once both coordinate letters have been entered.
+/// What K2M should do once a column, a row, and a subcell have been chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     LeftClick,
@@ -14,7 +14,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// Click actions in the order they appear in the overlay legend.
+    /// Click actions in the order they appear on the settings Actions page.
     pub const CLICKS: [Self; 7] = [
         Self::LeftClick,
         Self::RightClick,
@@ -26,6 +26,7 @@ impl Action {
     ];
 
     /// Every action, including move-only, in display order.
+    #[cfg(test)]
     pub const ALL: [Self; 8] = [
         Self::LeftClick,
         Self::RightClick,
@@ -37,7 +38,7 @@ impl Action {
         Self::MoveOnly,
     ];
 
-    /// The key shown on the keycap.
+    /// The key that triggers this action once a subcell is highlighted.
     pub const fn key(self) -> &'static str {
         match self {
             Self::LeftClick => "G",
@@ -67,19 +68,20 @@ impl Action {
     /// Short explanation used on the Actions settings page.
     pub const fn description(self) -> &'static str {
         match self {
-            Self::LeftClick => "Primary click at the chosen cell.",
-            Self::RightClick => "Secondary click at the chosen cell.",
-            Self::DoubleClick => "Two quick primary clicks at the chosen cell.",
-            Self::TripleClick => "Three quick primary clicks at the chosen cell.",
+            Self::LeftClick => "Primary click at the centre of the chosen subcell.",
+            Self::RightClick => "Secondary click at the centre of the chosen subcell.",
+            Self::DoubleClick => "Two quick primary clicks at the centre of the chosen subcell.",
+            Self::TripleClick => "Three quick primary clicks at the centre of the chosen subcell.",
             Self::MiddleClick => "Middle mouse button click.",
             Self::Back => "Mouse button 4 — browser and Finder back.",
             Self::Forward => "Mouse button 5 — browser and Finder forward.",
-            Self::MoveOnly => "Glide the pointer to the cell without clicking.",
+            Self::MoveOnly => "Glide the pointer to the chosen subcell without clicking.",
         }
     }
 
-    /// Letter-triggered actions. Letters are only treated as actions after both
-    /// coordinate letters are already chosen, so they never clash with A–Z.
+    /// Letter-triggered actions. Letters only act once a subcell is already
+    /// highlighted: on the third key they choose their matching subcell, and a
+    /// later press of the same key performs the action.
     pub fn from_letter(letter: char) -> Option<Self> {
         match letter.to_ascii_uppercase() {
             'G' => Some(Self::LeftClick),

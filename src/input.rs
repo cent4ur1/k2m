@@ -1,45 +1,67 @@
-//! The three-step coordinate → action state machine.
+//! The staged physical-key state machine: column → row → subcell → action.
 //!
 //! This module is platform independent so the exact same key logic can be
 //! driven by the macOS event tap today and by Windows/Linux backends later.
+//! It only ever reports an [`Action`]; it never dispatches one itself.
 
 use crate::action::Action;
+use crate::grid::{COLUMN_KEYS, ROW_KEYS, column_index, row_index, subcell_for_key, subcell_key};
 
-/// Number of selectable columns / rows (A–Z).
-pub const GRID_SIZE: u8 = 26;
-
-/// A partially or fully entered grid coordinate. Indices are 0-based: A = 0,
-/// Z = 25.
+/// A partially or fully entered selection.
+///
+/// * `column` is a 0-based overlay column (`A` = 0 … `;` = 9).
+/// * `row` is a 0-based overlay row (`Q` = 0 … `/` = 29).
+/// * `subcell` is `(subcolumn, subrow)` inside the chosen cell, with the
+///   subgrid laid out as `QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`.
+///
+/// A subcell can only exist once the column and row are both chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Sequence {
     pub column: Option<u8>,
     pub row: Option<u8>,
+    pub subcell: Option<(u8, u8)>,
 }
 
 impl Sequence {
     pub fn clear(&mut self) {
-        self.column = None;
-        self.row = None;
+        *self = Self::default();
     }
 
+    /// Whether the overlay coordinate (column and row) has been chosen. The
+    /// subgrid is visible at this point, but no action may run yet.
+    #[cfg(test)]
     pub fn is_complete(&self) -> bool {
         self.column.is_some() && self.row.is_some()
     }
 
-    /// Number of coordinate letters entered so far (0, 1 or 2).
+    /// Whether a subgrid cell has been chosen. Only then can an action run.
+    pub fn is_action_ready(&self) -> bool {
+        self.column.is_some() && self.row.is_some() && self.subcell.is_some()
+    }
+
+    /// Number of selection steps completed so far (0 to 3).
+    #[cfg(test)]
     pub fn progress(&self) -> u8 {
-        u8::from(self.column.is_some()) + u8::from(self.row.is_some())
+        u8::from(self.column.is_some())
+            + u8::from(self.row.is_some())
+            + u8::from(self.subcell.is_some())
     }
 
     pub fn column_letter(&self) -> Option<char> {
-        self.column.map(letter_for_index)
+        self.column
+            .and_then(|index| COLUMN_KEYS.get(index as usize).copied())
     }
 
     pub fn row_letter(&self) -> Option<char> {
-        self.row.map(letter_for_index)
+        self.row
+            .and_then(|index| ROW_KEYS.get(index as usize).copied())
     }
 
-    /// Compact display such as `A ·` or `M A`.
+    pub fn subcell_letter(&self) -> Option<char> {
+        self.subcell.and_then(|(col, row)| subcell_key(col, row))
+    }
+
+    /// The overlay coordinate, such as `A ·`, `A Q` or `· ·`.
     pub fn coordinate_label(&self) -> String {
         match (self.column_letter(), self.row_letter()) {
             (Some(col), Some(row)) => format!("{col} {row}"),
@@ -47,27 +69,24 @@ impl Sequence {
             _ => "· ·".to_owned(),
         }
     }
-}
 
-/// Convert a 0-based index (0..26) into its A–Z letter.
-pub const fn letter_for_index(index: u8) -> char {
-    (b'A' + (index % GRID_SIZE)) as char
-}
-
-/// Convert an ASCII letter into its 0-based column/row index.
-pub fn index_for_letter(letter: char) -> Option<u8> {
-    let upper = letter.to_ascii_uppercase();
-    if upper.is_ascii_uppercase() {
-        Some(upper as u8 - b'A')
-    } else {
-        None
+    /// The whole selection, such as `A Q` or `A Q G` once a subcell is chosen.
+    pub fn selection_label(&self) -> String {
+        match (self.coordinate_label(), self.subcell_letter()) {
+            (coordinate, Some(subcell)) => format!("{coordinate} {subcell}"),
+            (coordinate, None) => coordinate,
+        }
     }
 }
 
 /// A logical key press after the platform layer has mapped a hardware key.
+///
+/// `Char` carries every printable physical key K2M understands: `A`–`Z` plus
+/// the punctuation keys `; , . /`. Digits and other symbols reach `press` too
+/// so they can be rejected without changing the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
-    Letter(char),
+    Char(char),
     Space,
     Enter,
     Backspace,
@@ -79,64 +98,104 @@ pub enum Key {
 pub enum InputResult {
     /// Nothing changed (for example Backspace on an empty sequence).
     None,
-    /// The coordinate changed; redraw.
+    /// The selection changed; redraw.
     Updated,
-    /// A full coordinate was complete and the key selected an action.
+    /// A subcell was already chosen and the key selected an action. The caller
+    /// performs it; the state machine never dispatches anything itself.
     Action(Action),
     /// Close the overlay without clicking.
     Dismiss,
-    /// Invalid key for the current step; show this hint briefly.
+    /// Invalid key for the current step; show this hint briefly. The selection
+    /// is left exactly as it was.
     Rejected(String),
 }
 
-/// Feed one key press into the coordinate state machine.
+/// Human-friendly rendering of an arbitrary key for feedback messages.
+fn key_label(key: char) -> String {
+    let upper = key.to_ascii_uppercase();
+    if upper.is_ascii_graphic() {
+        upper.to_string()
+    } else {
+        format!("{upper:?}")
+    }
+}
+
+/// Feed one key press into the staged selection state machine.
 ///
-/// Order is column first (left to right), then row (top to bottom), then an
-/// action key. Action keys are letters too, so they are only interpreted as
-/// actions once both coordinate letters exist.
+/// 1. A column key (`A S D F G H J K L ;`) chooses the column.
+/// 2. A row key (`QWERTYUIOP` `ASDFGHJKL;` `ZXCVBNM,./`) chooses the row and
+///    reveals the 3 × 10 subgrid inside that cell.
+/// 3. Any of those thirty physical keys chooses the matching subcell. This
+///    never dispatches an action, even when the key is an action letter.
+/// 4. Only once a subcell exists do `G H D T M B F` select their actions and
+///    `Space`/`Enter`/keypad Enter select move-only.
+///
+/// Invalid or repeated keys are rejected without changing the selection.
+/// `Backspace` removes the subcell, then the row, then the column, returning
+/// [`InputResult::None`] when there is nothing left to remove.
 pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
     match key {
         Key::Escape => InputResult::Dismiss,
         Key::Backspace => {
-            let stepped_back = sequence.row.take().is_some() || sequence.column.take().is_some();
-            if stepped_back {
+            if sequence.subcell.take().is_some()
+                || sequence.row.take().is_some()
+                || sequence.column.take().is_some()
+            {
                 InputResult::Updated
             } else {
                 InputResult::None
             }
         }
-        Key::Letter(letter) => {
+        Key::Space | Key::Enter => {
+            if sequence.is_action_ready() {
+                InputResult::Action(Action::from_non_letter_key())
+            } else {
+                InputResult::Rejected(
+                    "Pick a column, a row, and a subcell before moving.".to_owned(),
+                )
+            }
+        }
+        Key::Char(key) => {
+            let upper = key.to_ascii_uppercase();
             if sequence.column.is_none() {
-                match index_for_letter(letter) {
-                    Some(index) => {
-                        sequence.column = Some(index);
-                        InputResult::Updated
-                    }
-                    None => InputResult::None,
+                if let Some(index) = column_index(upper) {
+                    sequence.column = Some(index);
+                    InputResult::Updated
+                } else {
+                    InputResult::Rejected(format!(
+                        "{} isn't a column key. Columns are A S D F G H J K L ;.",
+                        key_label(upper)
+                    ))
                 }
             } else if sequence.row.is_none() {
-                match index_for_letter(letter) {
-                    Some(index) => {
-                        sequence.row = Some(index);
+                if let Some(index) = row_index(upper) {
+                    sequence.row = Some(index);
+                    InputResult::Updated
+                } else {
+                    InputResult::Rejected(format!(
+                        "{} isn't a row key. Rows run Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /.",
+                        key_label(upper)
+                    ))
+                }
+            } else if sequence.subcell.is_none() {
+                match subcell_for_key(upper) {
+                    Some((col, row)) => {
+                        sequence.subcell = Some((col, row));
                         InputResult::Updated
                     }
-                    None => InputResult::None,
+                    None => InputResult::Rejected(format!(
+                        "{} isn't a subcell key. The subgrid reuses the QWERTY rows.",
+                        key_label(upper)
+                    )),
                 }
             } else {
-                match Action::from_letter(letter) {
+                match Action::from_letter(upper) {
                     Some(action) => InputResult::Action(action),
                     None => InputResult::Rejected(format!(
                         "{} isn't an action key. Try G (left) or H (right).",
-                        letter.to_ascii_uppercase()
+                        key_label(upper)
                     )),
                 }
-            }
-        }
-        Key::Space | Key::Enter => {
-            if sequence.is_complete() {
-                InputResult::Action(Action::from_non_letter_key())
-            } else {
-                InputResult::Rejected("Pick a column and a row first.".to_owned())
             }
         }
     }
@@ -145,121 +204,301 @@ pub fn press(sequence: &mut Sequence, key: Key) -> InputResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::COLUMN_COUNT;
 
-    fn letters(sequence: &mut Sequence, text: &str) -> Vec<InputResult> {
+    fn feed(sequence: &mut Sequence, text: &str) -> Vec<InputResult> {
         text.chars()
-            .map(|c| press(sequence, Key::Letter(c)))
+            .map(|ch| press(sequence, Key::Char(ch)))
             .collect()
     }
 
     #[test]
-    fn top_left_left_click() {
-        let mut seq = Sequence::default();
-        assert_eq!(press(&mut seq, Key::Letter('a')), InputResult::Updated);
-        assert_eq!(seq.column_letter(), Some('A'));
-        assert_eq!(press(&mut seq, Key::Letter('a')), InputResult::Updated);
-        assert_eq!(seq.coordinate_label(), "A A");
-        assert_eq!(
-            press(&mut seq, Key::Letter('g')),
-            InputResult::Action(Action::LeftClick)
-        );
+    fn columns_run_a_to_semicolon_in_physical_order() {
+        for (index, key) in COLUMN_KEYS.iter().enumerate() {
+            let mut seq = Sequence::default();
+            assert_eq!(press(&mut seq, Key::Char(*key)), InputResult::Updated);
+            assert_eq!(seq.column, Some(index as u8));
+            assert_eq!(seq.row, None);
+            assert_eq!(seq.subcell, None);
+            assert_eq!(seq.column_letter(), Some(*key));
+            assert_eq!(seq.coordinate_label(), format!("{key} ·"));
+        }
+        assert_eq!(COLUMN_COUNT, 10);
     }
 
     #[test]
-    fn bottom_right_right_click() {
+    fn rows_run_qwerty_top_to_bottom_with_punctuation() {
+        for (index, key) in ROW_KEYS.iter().enumerate() {
+            let mut seq = Sequence {
+                column: Some(0),
+                ..Sequence::default()
+            };
+            assert_eq!(press(&mut seq, Key::Char(*key)), InputResult::Updated);
+            assert_eq!(seq.row, Some(index as u8));
+            assert_eq!(seq.row_letter(), Some(*key));
+            assert!(seq.is_complete());
+            assert!(!seq.is_action_ready(), "coordinate alone is not actionable");
+            assert_eq!(seq.subcell, None);
+        }
         let mut seq = Sequence::default();
-        assert_eq!(
-            letters(&mut seq, "zz"),
-            vec![InputResult::Updated, InputResult::Updated]
-        );
-        assert_eq!(seq.column_letter(), Some('Z'));
-        assert_eq!(seq.row_letter(), Some('Z'));
-        assert_eq!(
-            press(&mut seq, Key::Letter('h')),
-            InputResult::Action(Action::RightClick)
-        );
+        feed(&mut seq, "A/");
+        assert_eq!(seq.coordinate_label(), "A /");
+        assert_eq!(seq.row, Some(29));
     }
 
     #[test]
-    fn column_is_chosen_before_row() {
-        let mut seq = Sequence::default();
-        letters(&mut seq, "ma");
-        assert_eq!(seq.coordinate_label(), "M A");
-        assert_eq!(seq.column, Some(index_for_letter('M').unwrap()));
-        assert_eq!(seq.row, Some(0));
+    fn third_key_selects_subcell_and_never_dispatches() {
+        for key in ROW_KEYS {
+            let mut seq = Sequence::default();
+            assert_eq!(feed(&mut seq, "AQ"), vec![InputResult::Updated; 2]);
+            let (subcolumn, subrow) = subcell_for_key(key).unwrap();
+            assert_eq!(
+                press(&mut seq, Key::Char(key)),
+                InputResult::Updated,
+                "third key {key} only highlights a subcell"
+            );
+            assert_eq!(seq.subcell, Some((subcolumn, subrow)));
+            assert_eq!(seq.subcell_letter(), Some(key));
+            assert!(seq.is_action_ready());
+            assert_eq!(seq.selection_label(), format!("A Q {key}"));
+        }
     }
 
     #[test]
-    fn action_letters_work_as_coordinates_first() {
-        let mut seq = Sequence::default();
-        letters(&mut seq, "gh");
-        assert_eq!(seq.coordinate_label(), "G H");
-        assert_eq!(
-            press(&mut seq, Key::Letter('g')),
-            InputResult::Action(Action::LeftClick)
-        );
+    fn action_letters_complete_subcell_instead_of_acting() {
+        for action in Action::CLICKS {
+            let key = action.key().chars().next().unwrap();
+            let mut seq = Sequence::default();
+            feed(&mut seq, "AQ");
+            assert_eq!(
+                press(&mut seq, Key::Char(key)),
+                InputResult::Updated,
+                "{key} chooses its subcell before it can mean {action:?}"
+            );
+            assert!(seq.subcell.is_some());
+        }
     }
 
     #[test]
-    fn backspace_steps_back_one_letter() {
-        let mut seq = Sequence::default();
-        letters(&mut seq, "ab");
-        assert_eq!(press(&mut seq, Key::Backspace), InputResult::Updated);
-        assert_eq!(seq.coordinate_label(), "A ·");
-        assert_eq!(press(&mut seq, Key::Backspace), InputResult::Updated);
-        assert_eq!(seq.coordinate_label(), "· ·");
-        assert_eq!(press(&mut seq, Key::Backspace), InputResult::None);
+    fn action_keys_need_a_subcell() {
+        for action in Action::CLICKS {
+            let key = action.key().chars().next().unwrap();
+
+            let mut column_only = Sequence {
+                column: Some(2),
+                ..Sequence::default()
+            };
+            assert!(
+                matches!(
+                    press(&mut column_only, Key::Char(key)),
+                    InputResult::Updated
+                ),
+                "{key} must choose a row before it can act"
+            );
+            assert_eq!(column_only.row, row_index(key));
+            assert!(!column_only.is_action_ready());
+            let before = column_only;
+            assert!(matches!(
+                press(&mut column_only, Key::Space),
+                InputResult::Rejected(_)
+            ));
+            assert_eq!(column_only, before);
+
+            let mut coordinate = Sequence {
+                column: Some(2),
+                row: Some(5),
+                subcell: None,
+            };
+            let before = coordinate;
+            assert!(matches!(
+                press(&mut coordinate, Key::Space),
+                InputResult::Rejected(_)
+            ));
+            assert!(matches!(
+                press(&mut coordinate, Key::Enter),
+                InputResult::Rejected(_)
+            ));
+            assert_eq!(coordinate, before, "incomplete selection is untouched");
+            // At coordinate stage the key chooses its subcell, not an action.
+            assert_eq!(press(&mut coordinate, Key::Char(key)), InputResult::Updated);
+            assert!(coordinate.is_action_ready());
+
+            // With a subcell chosen, the same key is the action.
+            assert_eq!(
+                press(&mut coordinate, Key::Char(key)),
+                InputResult::Action(action),
+                "{key} → {action:?}"
+            );
+        }
     }
 
     #[test]
-    fn escape_dismisses_at_any_step() {
-        let mut seq = Sequence::default();
-        assert_eq!(press(&mut seq, Key::Escape), InputResult::Dismiss);
-        letters(&mut seq, "q");
-        assert_eq!(press(&mut seq, Key::Escape), InputResult::Dismiss);
-    }
-
-    #[test]
-    fn unknown_action_letter_is_rejected() {
-        let mut seq = Sequence::default();
-        letters(&mut seq, "aa");
-        let result = press(&mut seq, Key::Letter('r'));
-        assert!(matches!(result, InputResult::Rejected(message) if message.contains('R')));
-        // The sequence is preserved so another action can be tried immediately.
-        assert_eq!(seq.coordinate_label(), "A A");
-        assert_eq!(
-            press(&mut seq, Key::Letter('h')),
-            InputResult::Action(Action::RightClick)
-        );
-    }
-
-    #[test]
-    fn space_moves_only_when_coordinate_is_complete() {
-        let mut seq = Sequence::default();
-        assert!(matches!(
-            press(&mut seq, Key::Space),
-            InputResult::Rejected(_)
-        ));
-        letters(&mut seq, "zz");
+    fn space_and_enter_move_only_after_a_subcell_is_selected() {
+        let mut seq = Sequence {
+            column: Some(0),
+            row: Some(0),
+            subcell: Some((4, 1)),
+        };
+        let before = seq;
         assert_eq!(
             press(&mut seq, Key::Space),
             InputResult::Action(Action::MoveOnly)
         );
-        // Nothing was cleared by the rejected attempt.
-        assert_eq!(seq.coordinate_label(), "Z Z");
+        assert_eq!(seq, before, "press only reports the action");
+        assert_eq!(
+            press(&mut seq, Key::Enter),
+            InputResult::Action(Action::MoveOnly)
+        );
+
+        for mut incomplete in [
+            Sequence::default(),
+            Sequence {
+                column: Some(0),
+                ..Sequence::default()
+            },
+            Sequence {
+                column: Some(0),
+                row: Some(0),
+                subcell: None,
+            },
+        ] {
+            let before = incomplete;
+            assert!(matches!(
+                press(&mut incomplete, Key::Space),
+                InputResult::Rejected(_)
+            ));
+            assert!(matches!(
+                press(&mut incomplete, Key::Enter),
+                InputResult::Rejected(_)
+            ));
+            assert_eq!(incomplete, before);
+        }
     }
 
     #[test]
-    fn every_coordinate_resolves_in_order() {
-        for col in 0..GRID_SIZE {
-            for row in 0..GRID_SIZE {
-                let mut seq = Sequence::default();
-                press(&mut seq, Key::Letter(letter_for_index(col)));
-                press(&mut seq, Key::Letter(letter_for_index(row)));
-                assert!(seq.is_complete());
-                assert_eq!(seq.column, Some(col));
-                assert_eq!(seq.row, Some(row));
+    fn backspace_steps_back_subcell_then_row_then_column_then_none() {
+        let mut seq = Sequence::default();
+        feed(&mut seq, "AQG");
+        assert_eq!(seq.selection_label(), "A Q G");
+
+        assert_eq!(press(&mut seq, Key::Backspace), InputResult::Updated);
+        assert_eq!((seq.column, seq.row, seq.subcell), (Some(0), Some(0), None));
+        assert_eq!(seq.coordinate_label(), "A Q");
+
+        assert_eq!(press(&mut seq, Key::Backspace), InputResult::Updated);
+        assert_eq!((seq.column, seq.row, seq.subcell), (Some(0), None, None));
+        assert_eq!(seq.coordinate_label(), "A ·");
+
+        assert_eq!(press(&mut seq, Key::Backspace), InputResult::Updated);
+        assert_eq!((seq.column, seq.row, seq.subcell), (None, None, None));
+        assert_eq!(seq.coordinate_label(), "· ·");
+
+        assert_eq!(press(&mut seq, Key::Backspace), InputResult::None);
+        assert_eq!(seq, Sequence::default());
+    }
+
+    #[test]
+    fn punctuation_is_a_valid_part_of_every_stage() {
+        let mut seq = Sequence::default();
+        assert_eq!(feed(&mut seq, ";,."), vec![InputResult::Updated; 3]);
+        assert_eq!(seq.column, Some(9), "; is the last column");
+        assert_eq!(seq.row, Some(27), ", is row 27");
+        assert_eq!(
+            seq.subcell,
+            Some((8, 2)),
+            ". is bottom-right of the subgrid"
+        );
+        assert_eq!(seq.selection_label(), "; , .");
+        assert_eq!(
+            press(&mut seq, Key::Space),
+            InputResult::Action(Action::MoveOnly)
+        );
+
+        let mut slash = Sequence::default();
+        assert_eq!(feed(&mut slash, ";;/"), vec![InputResult::Updated; 3]);
+        assert_eq!(slash.selection_label(), "; ; /");
+    }
+
+    #[test]
+    fn invalid_keys_are_rejected_without_changing_selection() {
+        let stages = [
+            Sequence::default(),
+            Sequence {
+                column: Some(0),
+                ..Sequence::default()
+            },
+            Sequence {
+                column: Some(0),
+                row: Some(0),
+                subcell: None,
+            },
+            Sequence {
+                column: Some(0),
+                row: Some(0),
+                subcell: Some((4, 1)),
+            },
+        ];
+        for before in stages {
+            for bad in ['1', '[', ' ', '_'] {
+                let mut seq = before;
+                let result = press(&mut seq, Key::Char(bad));
+                let InputResult::Rejected(message) = result else {
+                    panic!("{bad:?} should be rejected at {before:?}: {result:?}");
+                };
+                assert!(!message.is_empty());
+                assert_eq!(seq, before, "{bad:?} must not change {before:?}");
             }
         }
+    }
+
+    #[test]
+    fn non_action_keys_are_rejected_once_subcell_exists() {
+        let mut seq = Sequence {
+            column: Some(1),
+            row: Some(2),
+            subcell: Some((0, 0)),
+        };
+        let before = seq;
+        for key in ['Q', 'W', 'A', ';', ',', '.', '/', 'X'] {
+            let result = press(&mut seq, Key::Char(key));
+            assert!(
+                matches!(result, InputResult::Rejected(_)),
+                "{key}: {result:?}"
+            );
+            assert_eq!(seq, before);
+        }
+    }
+
+    #[test]
+    fn lowercase_keys_work_like_their_uppercase_variants() {
+        let mut lower = Sequence::default();
+        let mut upper = Sequence::default();
+        assert_eq!(feed(&mut lower, "ag"), vec![InputResult::Updated; 2]);
+        assert_eq!(feed(&mut upper, "AG"), vec![InputResult::Updated; 2]);
+        assert_eq!(lower, upper);
+        assert_eq!(lower.selection_label(), "A G");
+    }
+
+    #[test]
+    fn escape_dismisses_without_mutating() {
+        let mut seq = Sequence {
+            column: Some(3),
+            row: Some(4),
+            subcell: Some((2, 1)),
+        };
+        let before = seq;
+        assert_eq!(press(&mut seq, Key::Escape), InputResult::Dismiss);
+        assert_eq!(seq, before);
+    }
+
+    #[test]
+    fn clear_resets_every_stage() {
+        let mut seq = Sequence::default();
+        feed(&mut seq, "AQG");
+        seq.clear();
+        assert_eq!(seq, Sequence::default());
+        assert_eq!(seq.progress(), 0);
+        assert!(!seq.is_complete());
+        assert!(!seq.is_action_ready());
     }
 }

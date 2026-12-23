@@ -41,7 +41,8 @@ pub struct OverlaySession {
     pub preview: bool,
 }
 
-/// Transient hint shown in the overlay (for example after an invalid action key).
+/// Transient feedback for the shared input state.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Feedback {
     pub message: String,
@@ -54,8 +55,9 @@ impl Feedback {
     }
 }
 
-/// The most recent successful click/move, surfaced in the settings window so
-/// the user can see the hotkey pipeline working.
+/// The most recent successful action recorded by the native backend, surfaced
+/// in the settings window so the user can see the hotkey pipeline working.
+#[allow(dead_code)] // Read by the macOS backend; no actions are dispatched on stubs.
 #[derive(Debug, Clone)]
 pub struct LastAction {
     pub action: Action,
@@ -64,7 +66,7 @@ pub struct LastAction {
     pub display_name: String,
 }
 
-/// Live diagnostics shown on the Permissions page and in the sidebar.
+/// Live diagnostics shown on the General and Permissions settings pages.
 #[derive(Debug, Clone)]
 pub struct RuntimeStatus {
     pub accessibility: bool,
@@ -120,6 +122,10 @@ impl SharedState {
     /// Open the overlay on the display that contains `pointer`, or on the
     /// primary display if the pointer is not over any known display.
     pub fn open_overlay_at(&mut self, pointer: Option<(f64, f64)>, preview: bool) -> bool {
+        if !self.config.enabled {
+            self.dismiss_overlay();
+            return false;
+        }
         let display = self.display_for_pointer(pointer);
         self.reset_input();
         self.overlay = Some(OverlaySession {
@@ -187,6 +193,7 @@ pub fn notify(ctx: &Option<egui::Context>) {
 }
 
 /// Convenience: clone the context, drop the lock, then request repaints.
+#[allow(dead_code)]
 pub fn notify_after_unlock(ctx: Option<egui::Context>) {
     notify(&ctx);
 }
@@ -243,6 +250,8 @@ mod tests {
         let mut state = SharedState::new(Config::default());
         state.set_displays(test_displays());
         state.sequence.column = Some(3);
+        state.sequence.row = Some(7);
+        state.sequence.subcell = Some((4, 1));
         state.feedback = Some(Feedback {
             message: "oops".into(),
             created_at: Instant::now(),
@@ -250,5 +259,16 @@ mod tests {
         state.open_overlay_at(None, false);
         assert_eq!(state.sequence, Sequence::default());
         assert!(state.feedback.is_none());
+    }
+
+    #[test]
+    fn disabled_configuration_refuses_opening() {
+        let config = Config {
+            enabled: false,
+            ..Config::default()
+        };
+        let mut state = SharedState::new(config);
+        state.open_overlay_at(None, true);
+        assert!(state.overlay.is_none());
     }
 }

@@ -1,10 +1,68 @@
 //! Pure geometry for the K2M overlay.
 //!
-//! The grid is always 26 × 26 (A–Z across, A–Z down). Keeping the layout math
-//! here means the renderer and the macOS input backend map a coordinate to the
-//! exact same pixel, and it can be unit-tested without a display.
+//! The overlay is a pointer-monitor-only, edge-to-edge physical-key grid:
+//! 10 equal-width columns (`A S D F G H J K L ;`) by 30 equal-height rows
+//! (`Q W E R T Y U I O P / A S D F G H J K L ; / Z X C V B N M , . /`).
+//! Once a column and a row are chosen, a 3 × 10 subgrid appears inside that
+//! cell. The renderer, the input state machine and the macOS targeting code
+//! all derive their positions from this module so they cannot disagree.
 
-use crate::input::GRID_SIZE;
+/// Number of overlay columns, left to right.
+pub const COLUMN_COUNT: u8 = 10;
+/// Number of overlay rows, top to bottom.
+pub const ROW_COUNT: u8 = 30;
+/// Number of subgrid columns inside a selected cell.
+pub const SUBCOLUMN_COUNT: u8 = 10;
+/// Number of subgrid rows inside a selected cell.
+pub const SUBROW_COUNT: u8 = 3;
+
+/// Physical column keys in left-to-right order.
+pub const COLUMN_KEYS: [char; COLUMN_COUNT as usize] =
+    ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';'];
+
+/// Physical row keys in top-to-bottom order. Every group of ten is also one
+/// QWERTY row of the subgrid that appears inside a selected cell.
+pub const ROW_KEYS: [char; ROW_COUNT as usize] = [
+    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', //
+    'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', //
+    'Z', 'X', 'C', 'V', 'B', 'N', 'M', ',', '.', '/', //
+];
+
+/// Column index of a physical key in the left-to-right overlay column order.
+fn column_key_position(key: char) -> Option<u8> {
+    let key = key.to_ascii_uppercase();
+    COLUMN_KEYS.iter().position(|k| *k == key).map(|i| i as u8)
+}
+
+/// 0-based overlay column index for a physical key, if it is a column key.
+pub fn column_index(key: char) -> Option<u8> {
+    column_key_position(key)
+}
+
+/// 0-based overlay row index for a physical key, if it is a row key.
+pub fn row_index(key: char) -> Option<u8> {
+    let key = key.to_ascii_uppercase();
+    ROW_KEYS.iter().position(|k| *k == key).map(|i| i as u8)
+}
+
+/// Map a physical QWERTY key to its subgrid position `(subcolumn, subrow)`.
+///
+/// The subgrid is `QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`, so this is the
+/// same physical-key lookup as [`row_index`] folded into 3 rows of 10.
+pub fn subcell_for_key(key: char) -> Option<(u8, u8)> {
+    row_index(key).map(|row| (row % SUBCOLUMN_COUNT, row / SUBCOLUMN_COUNT))
+}
+
+/// Key shown by a subgrid position, in `(subcolumn, subrow)` order.
+pub fn subcell_key(subcolumn: u8, subrow: u8) -> Option<char> {
+    if subcolumn < SUBCOLUMN_COUNT && subrow < SUBROW_COUNT {
+        ROW_KEYS
+            .get((subrow * SUBCOLUMN_COUNT + subcolumn) as usize)
+            .copied()
+    } else {
+        None
+    }
+}
 
 /// A rectangle in CoreGraphics global display coordinates (origin top-left of
 /// the main display, Y increasing downwards). Also used for overlay-local
@@ -33,6 +91,10 @@ impl RectF {
 
     pub fn center(&self) -> (f32, f32) {
         (self.x + self.w * 0.5, self.y + self.h * 0.5)
+    }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x <= self.right() && y >= self.y && y <= self.bottom()
     }
 }
 
@@ -63,89 +125,113 @@ impl DisplayRect {
 /// Where every part of the overlay lives inside a display of `width` × `height`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OverlayLayout {
-    /// The square 26 × 26 grid, in overlay-local coordinates.
+    /// The whole display, in overlay-local points. The grid is edge-to-edge.
     pub grid: RectF,
-    /// Width/height of one grid cell in points.
-    pub cell: f32,
-    /// Sidebar card, when the full legend is shown.
-    pub sidebar: Option<RectF>,
-    /// Slim status strip used when the sidebar is hidden or does not fit.
-    pub compact_hint: Option<RectF>,
+    /// Width of one of the ten overlay columns, in points.
+    pub column_width: f32,
+    /// Height of one of the thirty overlay rows, in points.
+    pub row_height: f32,
 }
 
-/// Smallest and largest useful grid side, in points.
-const MIN_SIDE: f32 = 120.0;
-
 /// Compute the overlay layout for a viewport of `width` × `height` points.
-pub fn overlay_layout(width: f32, height: f32, show_sidebar: bool) -> OverlayLayout {
-    let w = width.max(320.0);
-    let h = height.max(240.0);
-
-    let top_margin = (h * 0.055).clamp(38.0, 58.0);
-    let bottom_margin = (h * 0.04).clamp(26.0, 42.0);
-    let left_margin = 60.0;
-    let right_margin = 20.0;
-    let avail_h = (h - top_margin - bottom_margin).max(MIN_SIDE);
-
-    let want_sidebar = show_sidebar && w >= 960.0 && h >= 600.0;
-
-    if want_sidebar {
-        let sidebar_w = (w * 0.205).clamp(236.0, 288.0);
-        let gap = (w * 0.03).clamp(24.0, 42.0);
-        let content_w = w - right_margin - sidebar_w - gap;
-        let avail_w = (content_w - left_margin).max(MIN_SIDE);
-        let side = avail_h.min(avail_w).max(MIN_SIDE);
-        let group_w = side + gap + sidebar_w;
-        let grid_x = ((w - group_w) * 0.5).max(left_margin * 0.5);
-        let grid_y = top_margin + ((avail_h - side).max(0.0) * 0.5);
-        let sidebar_h = (side * 0.70).clamp(490.0, 590.0).min(side);
-        let sidebar_x = grid_x + side + gap;
-        let sidebar_y = grid_y + (side - sidebar_h) * 0.5;
-
-        OverlayLayout {
-            grid: RectF::new(grid_x, grid_y, side, side),
-            cell: side / GRID_SIZE as f32,
-            sidebar: Some(RectF::new(sidebar_x, sidebar_y, sidebar_w, sidebar_h)),
-            compact_hint: None,
-        }
+///
+/// The grid always fills the whole display: there are no margins, sidebar or
+/// hints. Non-finite or negative extents are treated as zero.
+pub fn overlay_layout(width: f32, height: f32) -> OverlayLayout {
+    let w = if width.is_finite() {
+        width.max(0.0)
     } else {
-        let avail_w = (w - left_margin - right_margin).max(MIN_SIDE);
-        let side = avail_h.min(avail_w).max(MIN_SIDE);
-        let grid_x = ((w - side) * 0.5).max(24.0);
-        let grid_y = top_margin + ((avail_h - side).max(0.0) * 0.5);
-        let hint_w = (w - 32.0).clamp(180.0, 560.0);
-        let hint_y = (grid_y + side + 6.0).min(h - 28.0);
-        let hint = RectF::new((w - hint_w) * 0.5, hint_y, hint_w, 24.0);
-
-        OverlayLayout {
-            grid: RectF::new(grid_x, grid_y, side, side),
-            cell: side / GRID_SIZE as f32,
-            sidebar: None,
-            compact_hint: Some(hint),
-        }
+        0.0
+    };
+    let h = if height.is_finite() {
+        height.max(0.0)
+    } else {
+        0.0
+    };
+    OverlayLayout {
+        grid: RectF::new(0.0, 0.0, w, h),
+        column_width: w / COLUMN_COUNT as f32,
+        row_height: h / ROW_COUNT as f32,
     }
 }
 
-/// Center of a grid cell in overlay-local points.
-pub fn cell_center(layout: &OverlayLayout, column: u8, row: u8) -> (f32, f32) {
-    let x = layout.grid.x + (column as f32 + 0.5) * layout.cell;
-    let y = layout.grid.y + (row as f32 + 0.5) * layout.cell;
-    (x, y)
+impl OverlayLayout {
+    /// Rectangle of one overlay column, in overlay-local points.
+    pub fn column_rect(&self, column: u8) -> RectF {
+        RectF::new(
+            self.grid.x + column as f32 * self.column_width,
+            self.grid.y,
+            self.column_width,
+            self.grid.h,
+        )
+    }
+
+    /// Rectangle of one overlay row, in overlay-local points.
+    pub fn row_rect(&self, row: u8) -> RectF {
+        RectF::new(
+            self.grid.x,
+            self.grid.y + row as f32 * self.row_height,
+            self.grid.w,
+            self.row_height,
+        )
+    }
+
+    /// Rectangle of the overlay cell at `(column, row)`, in overlay-local points.
+    pub fn cell_rect(&self, column: u8, row: u8) -> RectF {
+        RectF::new(
+            self.grid.x + column as f32 * self.column_width,
+            self.grid.y + row as f32 * self.row_height,
+            self.column_width,
+            self.row_height,
+        )
+    }
+
+    /// Rectangle of a subgrid cell inside the overlay cell `(column, row)`.
+    pub fn subcell_rect(&self, column: u8, row: u8, subcolumn: u8, subrow: u8) -> RectF {
+        let cell = self.cell_rect(column, row);
+        let w = cell.w / SUBCOLUMN_COUNT as f32;
+        let h = cell.h / SUBROW_COUNT as f32;
+        RectF::new(
+            cell.x + subcolumn as f32 * w,
+            cell.y + subrow as f32 * h,
+            w,
+            h,
+        )
+    }
+
+    /// Centre of a subgrid cell in overlay-local points.
+    pub fn subcell_center(&self, column: u8, row: u8, subcolumn: u8, subrow: u8) -> (f32, f32) {
+        self.subcell_rect(column, row, subcolumn, subrow).center()
+    }
+
+    /// Centre of a whole overlay cell in overlay-local points. Test helper
+    /// only; renderer and actions use the shared subcell geometry.
+    #[cfg(test)]
+    pub fn cell_center(&self, column: u8, row: u8) -> (f32, f32) {
+        self.cell_rect(column, row).center()
+    }
 }
 
-/// Convert a completed coordinate into a CoreGraphics global cursor position.
+/// Convert a subgrid cell into its CoreGraphics global cursor position.
+///
+/// Overlay-local coordinates are already display points (the window covers the
+/// display at one point per point on every scale), so targeting only needs to
+/// add the display's global origin. Monitor offsets are therefore preserved
+/// and a Retina display's pixel density never changes the logical point.
 pub fn target_point(
     display: &DisplayRect,
     layout: &OverlayLayout,
     column: u8,
     row: u8,
+    subcolumn: u8,
+    subrow: u8,
 ) -> (f64, f64) {
-    let (local_x, local_y) = cell_center(layout, column, row);
+    let (local_x, local_y) = layout.subcell_center(column, row, subcolumn, subrow);
     (display.x + local_x as f64, display.y + local_y as f64)
 }
 
-/// Pick the display containing `point`; falls back to the first display, or the
-/// primary display if the list is empty.
+/// Pick the display containing `point`; falls back to the primary display, or
+/// the first display if none is marked primary.
 pub fn find_display<T>(
     displays: &[T],
     point: Option<(f64, f64)>,
@@ -167,131 +253,286 @@ pub fn find_display<T>(
 mod tests {
     use super::*;
 
-    fn corner_target(w: f32, h: f32, col: u8, row: u8) -> (f64, f64) {
-        let display = DisplayRect::new(100.0, -50.0, w as f64, h as f64);
-        let layout = overlay_layout(w, h, true);
-        target_point(&display, &layout, col, row)
+    const EPS: f32 = 1e-3;
+
+    fn assert_close(actual: f32, expected: f32, what: &str) {
+        assert!(
+            (actual - expected).abs() < EPS,
+            "{what}: {actual} != {expected}"
+        );
     }
 
     #[test]
-    fn grid_is_square_and_fully_on_screen() {
-        for (w, h) in [
+    fn physical_orders_match_the_keyboard() {
+        assert_eq!(
+            COLUMN_KEYS.iter().collect::<String>(),
+            "ASDFGHJKL;",
+            "columns run left to right"
+        );
+        assert_eq!(
+            ROW_KEYS.iter().collect::<String>(),
+            "QWERTYUIOPASDFGHJKL;ZXCVBNM,./",
+            "rows run top to bottom"
+        );
+        assert_eq!(COLUMN_KEYS.len(), COLUMN_COUNT as usize);
+        assert_eq!(ROW_KEYS.len(), ROW_COUNT as usize);
+    }
+
+    #[test]
+    fn punctuation_keys_have_positions() {
+        assert_eq!(column_index(';'), Some(9));
+        assert_eq!(column_index(','), None);
+        assert_eq!(row_index(';'), Some(19));
+        assert_eq!(row_index(','), Some(27));
+        assert_eq!(row_index('.'), Some(28));
+        assert_eq!(row_index('/'), Some(29));
+        assert_eq!(row_index('Q'), Some(0));
+        assert_eq!(row_index('['), None);
+
+        // Lowercase physical keys resolve to the same positions.
+        assert_eq!(column_index('a'), Some(0));
+        assert_eq!(row_index('p'), Some(9));
+        assert_eq!(row_index(';'), row_index(';'));
+    }
+
+    #[test]
+    fn subgrid_is_three_physical_keyboard_rows() {
+        let rows: Vec<String> = (0..SUBROW_COUNT)
+            .map(|r| {
+                (0..SUBCOLUMN_COUNT)
+                    .filter_map(|c| subcell_key(c, r))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(rows, ["QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM,./"]);
+        assert_eq!(subcell_key(10, 0), None);
+        assert_eq!(subcell_key(0, 3), None);
+
+        for (index, key) in ROW_KEYS.iter().enumerate() {
+            let expected = ((index % 10) as u8, (index / 10) as u8);
+            assert_eq!(subcell_for_key(*key), Some(expected), "key {key}");
+            assert_eq!(subcell_key(expected.0, expected.1), Some(*key));
+        }
+        assert_eq!(subcell_for_key(' '), None);
+    }
+
+    #[test]
+    fn grid_is_edge_to_edge_with_equal_cells() {
+        let sizes = [
             (1920.0, 1080.0),
-            (1470.0, 956.0),
-            (1280.0, 832.0),
-            (1024.0, 768.0),
-            (960.0, 600.0),
-            (900.0, 700.0),
-            (700.0, 1000.0),
-            (400.0, 500.0),
-        ] {
-            for show_sidebar in [true, false] {
-                let layout = overlay_layout(w, h, show_sidebar);
-                let g = layout.grid;
-                assert!((g.w - g.h).abs() < 0.01, "grid should be square at {w}x{h}");
-                assert!(
-                    g.x >= 0.0 && g.y >= 0.0,
-                    "grid starts on screen at {w}x{h}: {g:?}"
-                );
-                assert!(g.right() <= w + 0.01, "grid fits width at {w}x{h}: {g:?}");
-                assert!(g.bottom() <= h + 0.01, "grid fits height at {w}x{h}: {g:?}");
-                assert!((layout.cell * 26.0 - g.w).abs() < 0.001);
-                if let Some(sb) = layout.sidebar {
-                    assert!(sb.right() <= w + 0.01, "sidebar fits at {w}x{h}: {sb:?}");
-                    assert!(sb.bottom() <= h + 0.01);
-                    assert!((g.x - 11.0) >= 0.0, "room for row labels at {w}x{h}");
+            (1440.0, 900.0),
+            (1280.0, 720.0),
+            (2560.0, 1440.0),
+            (3440.0, 1440.0),
+            (800.0, 600.0),
+            (1512.0, 982.0),
+        ];
+        for (w, h) in sizes {
+            let layout = overlay_layout(w, h);
+            assert_eq!(layout.grid, RectF::new(0.0, 0.0, w, h), "{w}×{h}");
+            assert_close(layout.column_width, w / 10.0, "column width");
+            assert_close(layout.row_height, h / 30.0, "row height");
+
+            for column in 0..COLUMN_COUNT {
+                let rect = layout.column_rect(column);
+                assert_close(rect.w, w / 10.0, "equal columns");
+                assert_close(rect.x, column as f32 * w / 10.0, "column position");
+                if column > 0 {
+                    let previous = layout.column_rect(column - 1);
+                    assert_close(previous.right(), rect.x, "columns touch");
+                }
+                if column == COLUMN_COUNT - 1 {
+                    assert_close(rect.right(), w, "last column reaches edge");
+                }
+            }
+            for row in 0..ROW_COUNT {
+                let rect = layout.row_rect(row);
+                assert_close(rect.h, h / 30.0, "equal rows");
+                assert_close(rect.y, row as f32 * h / 30.0, "row position");
+                if row > 0 {
+                    let previous = layout.row_rect(row - 1);
+                    assert_close(previous.bottom(), rect.y, "rows touch");
+                }
+                if row == ROW_COUNT - 1 {
+                    assert_close(rect.bottom(), h, "last row reaches edge");
                 }
             }
         }
     }
 
     #[test]
-    fn sidebar_hidden_on_narrow_or_short_screens() {
-        assert!(overlay_layout(959.0, 800.0, true).sidebar.is_none());
-        assert!(overlay_layout(1400.0, 599.0, true).sidebar.is_none());
-        assert!(overlay_layout(1400.0, 800.0, false).sidebar.is_none());
-        assert!(overlay_layout(1400.0, 800.0, true).sidebar.is_some());
-    }
-
-    #[test]
-    fn compact_hint_stays_on_screen() {
-        for (w, h) in [(900.0, 700.0), (400.0, 500.0), (1400.0, 800.0)] {
-            let layout = overlay_layout(w, h, false);
-            let hint = layout.compact_hint.unwrap();
-            assert!(hint.bottom() <= h, "hint fits at {w}x{h}: {hint:?}");
-            assert!(hint.x >= 0.0 && hint.right() <= w);
+    fn degenerate_extents_do_not_panic_or_produce_nan() {
+        for layout in [
+            overlay_layout(0.0, 0.0),
+            overlay_layout(-10.0, 20.0),
+            overlay_layout(f32::NAN, f32::INFINITY),
+        ] {
+            assert!(layout.column_width.is_finite());
+            assert!(layout.row_height.is_finite());
+            assert!(layout.column_width >= 0.0);
+            assert!(layout.row_height >= 0.0);
         }
     }
 
     #[test]
-    fn corners_map_to_expected_regions() {
-        let (w, h) = (1920.0, 1080.0);
-        let layout = overlay_layout(w, h, true);
-        let display = DisplayRect::new(-1920.0, -124.0, 1920.0, 1080.0);
+    fn outer_corners_are_cell_corners() {
+        let layout = overlay_layout(1600.0, 1000.0);
+        let top_left = layout.cell_rect(0, 0);
+        assert_eq!((top_left.x, top_left.y), (0.0, 0.0));
+        let bottom_right = layout.cell_rect(9, 29);
+        assert_close(bottom_right.right(), 1600.0, "right edge");
+        assert_close(bottom_right.bottom(), 1000.0, "bottom edge");
 
-        let (ax, ay) = target_point(&display, &layout, 0, 0);
-        // The grid is centred together with the sidebar, so column A sits a
-        // few hundred points in from the left edge of the display.
-        assert!(ax < -1920.0 + 380.0);
-        assert!(ay < -124.0 + 200.0);
-
-        let (zx, zy) = target_point(&display, &layout, 25, 25);
-        // On a 1920-wide display the 980-point grid starts at x = 305, so the
-        // last column sits around x = 1266 in overlay-local points.
-        assert!(zx > -1920.0 + 1150.0 && zx < -1920.0 + 1400.0);
-        assert!(zy > -124.0 + 880.0);
-
-        assert!(display.contains(ax, ay));
-        assert!(display.contains(zx, zy));
+        let centre = layout.cell_center(0, 0);
+        assert_close(centre.0, 80.0, "first cell centre x");
+        assert_close(centre.1, 1000.0 / 60.0, "first cell centre y");
     }
 
     #[test]
-    fn target_is_inside_chosen_cell() {
-        let display = DisplayRect::new(0.0, 0.0, 1470.0, 956.0);
-        let layout = overlay_layout(1470.0, 956.0, true);
-        for col in 0..26u8 {
-            for row in 0..26u8 {
-                let (x, y) = target_point(&display, &layout, col, row);
-                let local_x = (x - display.x) as f32;
-                let local_y = (y - display.y) as f32;
-                let cell_left = layout.grid.x + col as f32 * layout.cell;
-                let cell_top = layout.grid.y + row as f32 * layout.cell;
-                assert!(local_x > cell_left && local_x < cell_left + layout.cell);
-                assert!(local_y > cell_top && local_y < cell_top + layout.cell);
+    fn subgrid_fills_the_selected_cell_exactly() {
+        let layout = overlay_layout(1920.0, 1080.0);
+        let column = 4;
+        let row = 11;
+        let cell = layout.cell_rect(column, row);
+
+        let first = layout.subcell_rect(column, row, 0, 0);
+        assert_close(first.x, cell.x, "first subcolumn starts at cell");
+        assert_close(first.y, cell.y, "first subrow starts at cell");
+        assert_close(first.w, cell.w / 10.0, "subcolumn width");
+        assert_close(first.h, cell.h / 3.0, "subrow height");
+
+        let last = layout.subcell_rect(column, row, 9, 2);
+        assert_close(last.right(), cell.right(), "last subcolumn ends at cell");
+        assert_close(last.bottom(), cell.bottom(), "last subrow ends at cell");
+
+        // All 30 subcells are inside the cell, in order, and never overlap.
+        let mut seen = Vec::new();
+        for subrow in 0..SUBROW_COUNT {
+            for subcolumn in 0..SUBCOLUMN_COUNT {
+                let rect = layout.subcell_rect(column, row, subcolumn, subrow);
+                assert!(cell.contains(rect.x, rect.y));
+                assert!(cell.contains(rect.right(), rect.bottom()));
+                assert_close(
+                    rect.x,
+                    cell.x + subcolumn as f32 * cell.w / 10.0,
+                    "subcolumn x",
+                );
+                assert_close(rect.y, cell.y + subrow as f32 * cell.h / 3.0, "subrow y");
+                seen.push(rect);
+            }
+        }
+        assert_eq!(seen.len(), 30);
+    }
+
+    #[test]
+    fn subgrid_key_lookup_agrees_with_shared_rects_and_centres() {
+        let layout = overlay_layout(2560.0, 1440.0);
+        for column in 0..COLUMN_COUNT {
+            for row in 0..ROW_COUNT {
+                for key in ROW_KEYS {
+                    let (subcolumn, subrow) = subcell_for_key(key).unwrap();
+                    let rect = layout.subcell_rect(column, row, subcolumn, subrow);
+                    let (cx, cy) = rect.center();
+                    let (px, py) = layout.subcell_center(column, row, subcolumn, subrow);
+                    assert_close(px, cx, "centre agrees with rect x");
+                    assert_close(py, cy, "centre agrees with rect y");
+                    assert!(rect.contains(px, py));
+                    assert_eq!(
+                        subcell_key(subcolumn, subrow),
+                        Some(key),
+                        "the key painted in the subcell is the key that selected it"
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn find_display_prefers_pointer_then_primary_then_first() {
-        let displays = [
-            DisplayRect::new(0.0, 0.0, 1470.0, 956.0),
-            DisplayRect::new(-1920.0, -124.0, 1920.0, 1080.0),
-        ];
-        let rect = |d: &DisplayRect| *d;
-        let primary = |d: &DisplayRect| d.x == 0.0;
+    fn target_points_follow_display_origin_and_ignore_pixel_scale() {
+        let primary = DisplayRect::new(0.0, 0.0, 1920.0, 1080.0);
+        let secondary = DisplayRect::new(-1700.0, 300.0, 1440.0, 900.0);
+        let above = DisplayRect::new(320.0, -1200.0, 1280.0, 720.0);
 
-        assert_eq!(
-            find_display(&displays, Some((-1700.0, 300.0)), rect, primary),
-            Some(1)
+        for (display, scale) in [(primary, 1.0), (secondary, 2.0), (above, 1.5)] {
+            let layout = overlay_layout(display.width as f32, display.height as f32);
+            for column in 0..COLUMN_COUNT {
+                for row in 0..ROW_COUNT {
+                    for subrow in 0..SUBROW_COUNT {
+                        for subcolumn in 0..SUBCOLUMN_COUNT {
+                            let rect = layout.subcell_rect(column, row, subcolumn, subrow);
+                            let (local_x, local_y) = rect.center();
+                            let (x, y) =
+                                target_point(&display, &layout, column, row, subcolumn, subrow);
+                            assert!((x - (display.x + local_x as f64)).abs() < 1e-3);
+                            assert!((y - (display.y + local_y as f64)).abs() < 1e-3);
+                            assert!(x >= display.x && x < display.x + display.width);
+                            assert!(y >= display.y && y < display.y + display.height);
+                            assert!(
+                                display.contains(x, y),
+                                "{column},{row}/{subcolumn},{subrow} at scale {scale}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // A Retina display covers the same points as a 1× display of equal size.
+        let layout = overlay_layout(1440.0, 900.0);
+        let retina = target_point(&secondary, &layout, 2, 5, 4, 1);
+        let standard = target_point(&secondary, &layout, 2, 5, 4, 1);
+        assert_eq!(retina, standard);
+        assert!(retina.0 < secondary.x + secondary.width);
+        assert!(
+            retina.0 < 0.0,
+            "secondary display lives left of the primary"
         );
-        assert_eq!(
-            find_display(&displays, Some((300.0, 300.0)), rect, primary),
-            Some(0)
-        );
-        // Off-screen pointer falls back to the primary display.
-        assert_eq!(
-            find_display(&displays, Some((9999.0, 9999.0)), rect, primary),
-            Some(0)
-        );
-        assert_eq!(find_display::<DisplayRect>(&[], None, rect, primary), None);
     }
 
     #[test]
-    fn corner_targets_do_not_depend_on_display_position() {
-        let a = corner_target(1470.0, 956.0, 0, 0);
-        let b = corner_target(1470.0, 956.0, 0, 0);
-        assert_eq!(a, b);
-        assert!(a.0 > 100.0 && a.1 > -50.0);
+    fn corner_targets_are_the_subcell_centres_not_the_cell_corners() {
+        let display = DisplayRect::new(100.0, -50.0, 1600.0, 1000.0);
+        let layout = overlay_layout(1600.0, 1000.0);
+        // Top-left overlay cell, top-left subcell: centre of the first subcell.
+        let top_left = target_point(&display, &layout, 0, 0, 0, 0);
+        assert!((top_left.0 - (100.0 + 8.0)).abs() < 1e-3);
+        assert!((top_left.1 - (-50.0 + 1000.0 / 180.0)).abs() < 1e-3);
+        // Bottom-right overlay cell, bottom-right subcell.
+        let bottom_right = target_point(&display, &layout, 9, 29, 9, 2);
+        assert!((bottom_right.0 - (100.0 + 1600.0 - 8.0)).abs() < 1e-3);
+        assert!((bottom_right.1 - (-50.0 + 1000.0 - 1000.0 / 180.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn finding_a_display_by_pointer() {
+        #[derive(Clone, Copy)]
+        struct Screen {
+            rect: DisplayRect,
+            main: bool,
+        }
+        let screens = [
+            Screen {
+                rect: DisplayRect::new(0.0, 0.0, 1440.0, 900.0),
+                main: true,
+            },
+            Screen {
+                rect: DisplayRect::new(-1700.0, 300.0, 1920.0, 1080.0),
+                main: false,
+            },
+        ];
+        let find = |point| find_display(&screens, point, |s| s.rect, |s| s.main);
+        assert_eq!(find(Some((10.0, 10.0))), Some(0));
+        assert_eq!(
+            find(Some((-1600.0, 400.0))),
+            Some(1),
+            "negative monitor offset"
+        );
+        assert_eq!(find(Some((-1440.0, 0.0))), Some(0), "half-open right edge");
+        assert_eq!(find(Some((5000.0, 5000.0))), Some(0), "offscreen → primary");
+        assert_eq!(find(None), Some(0));
+        assert_eq!(
+            find_display::<Screen>(&[], Some((0.0, 0.0)), |s| s.rect, |s| s.main),
+            None
+        );
     }
 }

@@ -73,13 +73,15 @@ pub struct Config {
     pub hotkey: Hotkey,
     pub enabled: bool,
     pub accent: Accent,
-    /// Opacity of the dark scrim painted behind the grid, 0.55–=0.96.
+    /// Opacity of the overlay's tinted backdrop, 0.10–0.96 (inclusive).
     pub scrim_opacity: f32,
-    /// Show the sidebar with the live coordinate and action keys.
+    /// Legacy setting kept for config compatibility. The overlay no longer
+    /// has a sidebar and its geometry ignores this value.
     pub show_sidebar: bool,
     /// Fade the overlay in instead of showing it instantly.
     pub animate: bool,
-    /// Soft bloom around the selected cell.
+    /// Legacy setting kept for config compatibility. The overlay no longer
+    /// paints a bloom or halo.
     pub bloom: bool,
 }
 
@@ -140,10 +142,13 @@ impl Config {
 
     /// Keep values in the ranges the UI promises.
     pub fn sanitized(mut self) -> Self {
+        /// Lowest and highest opacity the overlay may use.
+        const MIN_OPACITY: f32 = 0.10;
+        const MAX_OPACITY: f32 = 0.96;
         if !self.scrim_opacity.is_finite() {
             self.scrim_opacity = Self::default().scrim_opacity;
         }
-        self.scrim_opacity = self.scrim_opacity.clamp(0.55, 0.96);
+        self.scrim_opacity = self.scrim_opacity.clamp(MIN_OPACITY, MAX_OPACITY);
         self
     }
 }
@@ -163,19 +168,32 @@ mod tests {
 
     #[test]
     fn sanitize_clamps_opacity() {
-        let config = Config {
-            scrim_opacity: 10.0,
-            ..Config::default()
-        }
-        .sanitized();
-        assert!((config.scrim_opacity - 0.96).abs() < f32::EPSILON);
-
-        let config = Config {
-            scrim_opacity: f32::NAN,
-            ..Config::default()
-        }
-        .sanitized();
-        assert!((config.scrim_opacity - 0.88).abs() < f32::EPSILON);
+        let sanitize = |value| {
+            Config {
+                scrim_opacity: value,
+                ..Config::default()
+            }
+            .sanitized()
+            .scrim_opacity
+        };
+        // Both ends of the 10%–96% range are valid and retained exactly.
+        assert_eq!(sanitize(0.10), 0.10);
+        assert_eq!(sanitize(0.96), 0.96);
+        assert_eq!(
+            sanitize(0.55),
+            0.55,
+            "the old lower bound is no longer enforced"
+        );
+        // Out-of-range finite values clamp to the nearest inclusive end.
+        assert_eq!(sanitize(0.0), 0.10);
+        assert_eq!(sanitize(0.099), 0.10);
+        assert_eq!(sanitize(-1.0), 0.10);
+        assert_eq!(sanitize(0.961), 0.96);
+        assert_eq!(sanitize(10.0), 0.96);
+        // Non-finite values fall back to the default.
+        assert_eq!(sanitize(f32::NAN), 0.88);
+        assert_eq!(sanitize(f32::INFINITY), 0.88);
+        assert_eq!(sanitize(f32::NEG_INFINITY), 0.88);
     }
 
     #[test]
@@ -198,5 +216,26 @@ mod tests {
         assert_eq!(back.accent, Accent::Rose);
         assert_eq!(back.hotkey, Hotkey::RightCommand);
         assert!(back.show_sidebar);
+        assert_eq!(back.scrim_opacity, 0.88);
+        assert!(back.animate);
+    }
+
+    #[test]
+    fn legacy_fields_round_trip_and_are_sanitized_on_load() {
+        let config = Config {
+            show_sidebar: false,
+            bloom: false,
+            scrim_opacity: 0.1,
+            ..Config::default()
+        };
+        let back: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!(back, config);
+
+        let legacy: Config =
+            serde_json::from_str(r#"{"scrim_opacity":0.55,"show_sidebar":true,"bloom":true}"#)
+                .unwrap();
+        assert_eq!(legacy.clone().sanitized().scrim_opacity, 0.55);
+        assert!(legacy.show_sidebar);
+        assert!(legacy.bloom);
     }
 }
