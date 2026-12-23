@@ -133,6 +133,12 @@ fn paint_rail(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot, accent: Color32) {
             "Input backend coming soon",
             theme::TEXT_MUTED,
         )
+    } else if snap.input_paused {
+        (
+            "Input paused",
+            "Quit and reopen Keyboard to Mouse",
+            theme::WARNING,
+        )
     } else if !app.config.enabled {
         (
             "Keyboard to Mouse",
@@ -778,7 +784,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                     "Standard: G left-click / H right-click happen immediately on their third press. Other third keys highlight a subcell and need a fourth key: D double, T triple, M middle, B back, F forward."
                 }
                 ClickMode::Quick => {
-                    "Quick: tap the paired Quick modifier to open the grid. Pick a column, row and subcell; the third selection clicks with the configured button immediately."
+                    "Quick: with the grid closed, hold the configured Quick modifier and press its paired mouse button to open the grid. Pick a column, row and subcell; the third selection clicks with the configured button immediately."
                 }
             },
             theme::font_regular(12.5),
@@ -832,7 +838,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                 });
             }
             let quick_hint = format!(
-                "{} + {}: the Quick modifier and mouse button are paired on the same side. Once the grid is open, the third selection clicks with this button.",
+                "Hold {} and press {} to open the grid. They are paired on the same side. Once it is open, the third selection clicks with this button.",
                 physical_hotkey_label(app.config.quick_hotkey),
                 app.config.quick_button.label()
             );
@@ -851,7 +857,7 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
         if setting_toggle(
             ui,
             "Hover",
-            "Tap the Hover modifier to turn Hover on. Tap a direction to move 16 px, or hold it to keep moving; G and H click while Hover is on. Tap the Hover modifier again to stop.",
+            "Tap the Hover modifier to activate directional movement. A fresh mapped direction press starts moving three points per due motion tick. Press the active direction again or release it to stop and revoke input; another direction switches without revoking, and repeats do not retrigger motion. Esc or tapping the Hover modifier again also stops and revokes input. G and H click only in an open grid.",
             &mut hover_enabled,
             accent,
         ) {
@@ -1060,11 +1066,11 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
                     ui.painter(),
                     Rect::from_center_size(rect.center(), Vec2::splat(14.0)),
                     Icon::Check,
-                    theme::SUCCESS,
+                    accent,
                     1.7,
                 );
                 let text = format!(
-                    "Last action: {} at {} on {} (pointer at {:.0}, {:.0})",
+                    "Last queued action: {} at {} on {} (pointer at {:.0}, {:.0})",
                     last.action.label(),
                     last.coordinate,
                     last.display_name,
@@ -1075,7 +1081,17 @@ fn page_general(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
             });
         }
 
-        if snap.backend_supported && !snap.accessibility {
+        if snap.backend_supported && snap.input_paused {
+            ui.add_space(4.0);
+            callout(
+                ui,
+                snap.tap_error.as_deref().unwrap_or(
+                    "Input is paused. Quit and reopen Keyboard to Mouse to resume input.",
+                ),
+                theme::WARNING,
+                Icon::Warning,
+            );
+        } else if snap.backend_supported && !snap.accessibility {
             ui.add_space(4.0);
             callout(
                 ui,
@@ -1437,17 +1453,21 @@ fn page_permissions(ui: &mut Ui, app: &mut K2mApp, snap: &Snapshot) {
 
     group_label(ui, "INPUT BACKEND");
     card(ui, |ui| {
-        let installed = snap.tap_installed;
+        let installed = snap.tap_installed && !snap.input_paused;
         status_line(
             ui,
             "Keyboard event tap",
-            if installed {
+            if snap.input_paused {
+                "Paused"
+            } else if installed {
                 "Installed"
             } else {
                 "Not installed"
             },
             if installed {
                 theme::SUCCESS
+            } else if snap.input_paused {
+                theme::WARNING
             } else if trusted {
                 accent
             } else {
@@ -1598,7 +1618,7 @@ fn page_about(ui: &mut Ui, app: &mut K2mApp) {
         ui.add_space(8.0);
         para(
             ui,
-            "Keyboard to Mouse is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid. In Standard mode G and H click on their third press; other third keys highlight a subcell, then act on a fourth press. In Quick mode, the third selection clicks with the configured button immediately. In Hover mode, tap the Hover modifier to turn it on, then tap a direction to move 16 px or hold it to keep moving; tap the Hover modifier again to stop. The grid stays out of the way: no sidebar, legend, glow or badges.",
+            "Keyboard to Mouse is a pointer for people who would rather keep their hands on the keys. One tap opens a 10 \u{00D7} 30 grid across the display under your pointer. A column, then a row, opens a 3 \u{00D7} 10 subgrid. In Standard mode G and H click on their third press; other third keys highlight a subcell, then act on a fourth press. In Quick mode, hold the configured Quick modifier and press its paired mouse button to open the grid; the third selection clicks with the configured button immediately. In Hover mode, tap the Hover modifier to activate movement, then press a mapped direction to move three points per due motion tick. Press the active direction again or release it to stop and revoke input; another direction switches without revoking, and repeats do not retrigger motion. Esc or tapping the Hover modifier again also stops and revokes input. The grid stays out of the way: no sidebar, legend, glow or badges.",
             theme::font_regular(13.0),
             theme::TEXT_SECONDARY,
         );

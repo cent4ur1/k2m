@@ -1,5 +1,6 @@
 //! Shared runtime state between the UI thread and the platform input backend.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use egui::ViewportId;
@@ -9,6 +10,34 @@ use crate::config::Config;
 use crate::grid::{DisplayRect, find_display};
 use crate::input::Sequence;
 use crate::platform;
+
+// Serializes a native posting call with revoke_input. This is independent of
+// SharedState so an action worker never makes a native call under that lock.
+static ACTION_POST_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static POSTABLE_INPUT_EPOCH: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static TEST_INPUT_EPOCH_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn action_post_gate() -> std::sync::MutexGuard<'static, ()> {
+    ACTION_POST_GATE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+pub(crate) fn postable_input_epoch() -> u64 {
+    POSTABLE_INPUT_EPOCH.load(Ordering::Acquire)
+}
+
+/// Tests that create independent shared states still share this process-wide
+/// posting epoch. Serialize those tests and start each from the default epoch.
+#[cfg(test)]
+pub(crate) fn lock_test_input_epoch() -> std::sync::MutexGuard<'static, ()> {
+    let guard = TEST_INPUT_EPOCH_GATE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    POSTABLE_INPUT_EPOCH.store(0, Ordering::Release);
+    guard
+}
 
 /// One physical display as reported by the platform layer.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +100,9 @@ pub struct LastAction {
 pub struct RuntimeStatus {
     pub accessibility: bool,
     pub tap_installed: bool,
+    /// The event tap stopped after the system disabled it or trust was lost.
+    /// The current runtime cannot reinstall it; a fresh process is required.
+    pub input_paused: bool,
     pub tap_error: Option<String>,
     pub displays: Vec<DisplayInfo>,
     pub last_action: Option<LastAction>,
@@ -82,6 +114,7 @@ impl Default for RuntimeStatus {
         Self {
             accessibility: false,
             tap_installed: false,
+            input_paused: false,
             tap_error: None,
             displays: Vec::new(),
             last_action: None,
@@ -155,12 +188,26 @@ impl SharedState {
         self.revoke_input();
     }
 
-    /// Revoke physical-input associations without changing the user's Hover
-    /// preference. Native workers compare `input_epoch` and reset local state.
+    /// Close an overlay after its action was accepted by the posting queue.
+    /// This is not a cancellation boundary: the accepted action keeps the
+    /// epoch it was authorized under, and an outstanding Quick release must
+    /// still be consumed rather than leaking through to the app underneath.
+    pub fn finish_overlay_action(&mut self) {
+        self.overlay = None;
+        self.reset_input();
+    }
+
+    /// Revoke logical input ownership without changing the user's Hover
+    /// preference. Native posting is serialized with the increment; an already
+    /// posted HID event cannot be recalled. The tap individually cancels its
+    /// gesture candidate and native motion, but retains physical holds so their
+    /// late releases can never become fresh gestures.
     pub fn revoke_input(&mut self) {
+        let _gate = action_post_gate();
         self.quick_click = None;
         self.hover_active = false;
         self.input_epoch = self.input_epoch.wrapping_add(1);
+        POSTABLE_INPUT_EPOCH.store(self.input_epoch, Ordering::Release);
     }
 
     pub fn stop_hover(&mut self) {
@@ -250,6 +297,7 @@ mod tests {
 
     #[test]
     fn overlay_opens_on_display_under_pointer() {
+        let _epoch = crate::state::lock_test_input_epoch();
         let mut state = SharedState::new(Config::default());
         state.set_displays(test_displays());
 
@@ -264,6 +312,7 @@ mod tests {
 
     #[test]
     fn overlay_falls_back_to_primary_display() {
+        let _epoch = crate::state::lock_test_input_epoch();
         let mut state = SharedState::new(Config::default());
         state.set_displays(test_displays());
         state.open_overlay_at(Some((9999.0, 9999.0)), false);
@@ -272,6 +321,7 @@ mod tests {
 
     #[test]
     fn opening_resets_previous_sequence() {
+        let _epoch = crate::state::lock_test_input_epoch();
         let mut state = SharedState::new(Config::default());
         state.set_displays(test_displays());
         state.sequence.column = Some(3);
@@ -288,6 +338,7 @@ mod tests {
 
     #[test]
     fn disabled_configuration_refuses_opening() {
+        let _epoch = crate::state::lock_test_input_epoch();
         let config = Config {
             enabled: false,
             ..Config::default()

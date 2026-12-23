@@ -298,12 +298,25 @@ fn post_clicks(
     button_number: Option<i64>,
     count: i64,
 ) -> Result<(), String> {
+    // Called inside the posting gate held for the whole gesture. In particular,
+    // the gaps are not safe windows in which revocation can interleave a hover
+    // move or cancel a press before its matching release.
     for index in 1..=count {
         post_mouse(down, point, button, index, button_number)?;
         // A short gap lets apps that inspect event timing see distinct presses;
         // the click-state field is what makes macOS treat them as multi-clicks.
         thread::sleep(Duration::from_millis(8));
-        post_mouse(up, point, button, index, button_number)?;
+        if let Err(error) = post_mouse(up, point, button, index, button_number) {
+            // The down event may already be in the HID stream and cannot be
+            // recalled. Attempt its matching release while the gate is held;
+            // CGEvent::post has no delivery acknowledgement, so report cleanup
+            // as best effort rather than claiming the button was restored.
+            let cleanup = post_mouse(up, point, button, index, button_number);
+            return match cleanup {
+                Ok(()) => Err(format!("{error}; attempted matching release")),
+                Err(cleanup_error) => Err(format!("{error}; matching release also failed: {cleanup_error}")),
+            };
+        }
         if index < count {
             thread::sleep(Duration::from_millis(14));
         }
@@ -311,9 +324,80 @@ fn post_clicks(
     Ok(())
 }
 
+struct ActionGuard {
+    epoch: u64,
+}
+
+impl ActionGuard {
+    fn run(&self, post: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        // Keep the revision stable across the posting call without taking
+        // SharedState. Revocation serializes on this gate too, so it cannot
+        // slip between validation and an already-stale move or click entering
+        // the HID stream. This does not recall events already posted.
+        run_epoch_guarded(
+            crate::state::action_post_gate(),
+            crate::state::postable_input_epoch,
+            self.epoch,
+            post,
+        )
+    }
+}
+
+fn run_epoch_guarded<T>(
+    _posting: std::sync::MutexGuard<'_, ()>,
+    current_epoch: impl FnOnce() -> u64,
+    wanted_epoch: u64,
+    post: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if current_epoch() != wanted_epoch {
+        return Err("Pointer action cancelled before native posting".to_owned());
+    }
+    post()
+}
+
+fn post_guarded(
+    guard: &Option<ActionGuard>,
+    kind: CGEventType,
+    point: CGPoint,
+    button: CGMouseButton,
+    click_state: i64,
+    button_number: Option<i64>,
+) -> Result<(), String> {
+    let post = || post_mouse(kind, point, button, click_state, button_number);
+    match guard {
+        Some(guard) => guard.run(post),
+        None => post(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn post_hover_for_epoch(x: f64, y: f64, epoch: u64) -> Result<(), String> {
+    post_guarded(
+        &Some(ActionGuard { epoch }),
+        CGEventType::MouseMoved,
+        CGPoint::new(x, y),
+        CGMouseButton::Left,
+        0,
+        None,
+    )
+}
+
 /// Move the pointer to `(x, y)` in CoreGraphics global coordinates and perform
-/// `action` there. Runs on the input thread, never on the UI thread.
-fn execute_action(action: Action, x: f64, y: f64) -> Result<(), String> {
+/// `action` there. Runs on the bounded action worker, never on the UI thread.
+fn execute_action(action: Action, x: f64, y: f64, guard: &Option<ActionGuard>) -> Result<(), String> {
+    match guard {
+        Some(guard) => guard.run(|| execute_action_unguarded(action, x, y)),
+        None => execute_action_unguarded(action, x, y),
+    }
+}
+
+/// Caller owns the posting gate for the entire move and click sequence when
+/// this action is guarded. The sleeps intentionally happen under that gate:
+/// revocation waits for at most the bounded gesture instead of being able to
+/// interleave a hover move mid-click or an attempted release under a newer
+/// input epoch. Posting still gives no acknowledgement that the OS delivered,
+/// or that the target button ever released.
+fn execute_action_unguarded(action: Action, x: f64, y: f64) -> Result<(), String> {
     let point = CGPoint { x, y };
 
     post_mouse(CGEventType::MouseMoved, point, CGMouseButton::Left, 0, None)?;
@@ -384,6 +468,7 @@ struct PostedAction {
     action: Action,
     x: f64,
     y: f64,
+    guard: Option<ActionGuard>,
 }
 
 struct ActionWorker {
@@ -394,9 +479,19 @@ struct ActionWorker {
 
 static ACTION_WORKER: std::sync::Mutex<Option<ActionWorker>> = std::sync::Mutex::new(None);
 
-/// Queue a click without sleeping on the event-tap run loop. The bounded queue
-/// refuses runaway bursts and shutdown drains nothing new.
+/// Queue a click without sleeping on the event-tap run loop. `guard` ties the
+/// queued work to the input epoch that resolved its target. On the worker the
+/// epoch is checked once before acquiring the posting gate and holding it for
+/// the entire move/click attempt (including the bounded inter-event gaps).
+pub(crate) fn perform_action_for_epoch(action: Action, x: f64, y: f64, epoch: u64) -> Result<(), String> {
+    perform_queued_action(action, x, y, Some(ActionGuard { epoch }))
+}
+
 pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
+    perform_queued_action(action, x, y, None)
+}
+
+fn perform_queued_action(action: Action, x: f64, y: f64, guard: Option<ActionGuard>) -> Result<(), String> {
     if !x.is_finite() || !y.is_finite() {
         return Err("Refusing a non-finite pointer target".to_owned());
     }
@@ -408,15 +503,15 @@ pub fn perform_action(action: Action, x: f64, y: f64) -> Result<(), String> {
         let handle = thread::Builder::new().name("k2m-actions".to_owned()).spawn(move || {
             while let Ok(job) = receiver.recv() {
                 if stop.load(Ordering::Acquire) { break; }
-                if let Err(error) = execute_action(job.action, job.x, job.y) {
+                if let Err(error) = execute_action(job.action, job.x, job.y, &job.guard) {
                     log::error!("K2M could not post pointer action: {error}");
                 }
             }
         }).map_err(|error| format!("Could not start action worker: {error}"))?;
         *slot = Some(ActionWorker { sender, stopping, handle });
     }
-    let worker = slot.as_ref().expect("action worker just installed");
-    worker.sender.try_send(PostedAction { action, x, y })
+    let worker = slot.as_ref().ok_or_else(|| "Action worker is unavailable".to_owned())?;
+    worker.sender.try_send(PostedAction { action, x, y, guard })
         .map_err(|_| "Pointer action queue is busy or unavailable".to_owned())
 }
 
@@ -890,6 +985,87 @@ pub fn start(shared: Shared) {
 /// Expose the backend name to the settings diagnostics page.
 pub fn backend_name() -> &'static str {
     BACKEND_NAME
+}
+
+#[cfg(test)]
+mod posting_guard_tests {
+    use super::run_epoch_guarded;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn revoked_attempt_never_enters_native_posting() {
+        let gate = Mutex::new(());
+        let result = run_epoch_guarded(gate.lock().unwrap(), || 8, 7, || -> Result<(), String> {
+            panic!("a cancelled attempt must not post");
+        });
+        assert_eq!(
+            result.unwrap_err(),
+            "Pointer action cancelled before native posting"
+        );
+    }
+
+    #[test]
+    fn revocation_waits_for_the_whole_attempt_including_its_release() {
+        // A deterministic stand-in for one move/down/gap/up attempt. The
+        // boundary is the same helper ActionGuard uses; no native event is
+        // constructed or posted here.
+        let gate = Arc::new(Mutex::new(()));
+        let epoch = Arc::new(std::sync::atomic::AtomicU64::new(7));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let (entered, waiting_for_release) = mpsc::channel();
+        let (release_request, release_received) = mpsc::channel();
+        let (cleanup_finished, await_cleanup) = mpsc::channel();
+        let attempt = {
+            let gate = gate.clone();
+            let epoch = epoch.clone();
+            let events = events.clone();
+            thread::spawn(move || {
+                run_epoch_guarded(
+                    gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    || epoch.load(std::sync::atomic::Ordering::Acquire),
+                    7,
+                    || -> Result<(), String> {
+                        for stage in ["move", "down"] {
+                            events.lock().unwrap().push(stage);
+                        }
+                        entered.send(()).unwrap();
+                        release_received.recv_timeout(Duration::from_secs(2)).unwrap();
+                        events.lock().unwrap().push("cleanup/up");
+                        cleanup_finished.send(()).unwrap();
+                        Ok(())
+                    },
+                )
+            })
+        };
+        waiting_for_release.recv_timeout(Duration::from_secs(2)).unwrap();
+        let revoke = {
+            let gate = gate.clone();
+            let epoch = epoch.clone();
+            let events = events.clone();
+            thread::spawn(move || {
+                let _revoking = gate.lock().unwrap();
+                epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+                events.lock().unwrap().push("revoke");
+            })
+        };
+        // The revoker is trying to acquire the same gate. It cannot publish a
+        // newer epoch or interleave a movement until the release has returned.
+        assert_eq!(
+            await_cleanup.recv_timeout(Duration::from_millis(40)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        assert_eq!(*events.lock().unwrap(), vec!["move", "down"]);
+        release_request.send(()).unwrap();
+        attempt.join().unwrap().unwrap();
+        revoke.join().unwrap();
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["move", "down", "cleanup/up", "revoke"]
+        );
+        assert_eq!(epoch.load(std::sync::atomic::Ordering::Acquire), 8);
+    }
 }
 
 include!("macos_runtime.rs");

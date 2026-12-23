@@ -28,6 +28,7 @@ use page::Page;
 pub struct Snapshot {
     pub accessibility: bool,
     pub tap_installed: bool,
+    pub input_paused: bool,
     pub tap_error: Option<String>,
     pub displays: Vec<DisplayInfo>,
     pub backend_supported: bool,
@@ -118,6 +119,7 @@ impl K2mApp {
         Snapshot {
             accessibility: state.status.accessibility,
             tap_installed: state.status.tap_installed,
+            input_paused: state.status.input_paused,
             tap_error: state.status.tap_error.clone(),
             displays: state.status.displays.clone(),
             backend_supported: state.status.backend_supported,

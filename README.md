@@ -9,8 +9,9 @@ interface, the bundle (`K2M.app`) and the command-line binary (`k2m`).
 > CoreGraphics backend is implemented in the source but has **not been
 > validated on live hardware yet**. Linux and Windows are unsupported stubs
 > that compile with no native input. There is no published, signed or
-> notarized release. Quick and Hover controls are being wired up; see
-> [Quick and Hover](#quick-and-hover-work-in-progress).
+> notarized release. Quick and Hover are wired into the macOS event tap in
+> source, but their native behavior remains unvalidated; see
+> [Quick and Hover](#quick-and-hover).
 
 ## Standard mode
 
@@ -63,16 +64,48 @@ flow. The native event tap, key-repeat filtering and pointer placement are
 implemented but still require live validation; see
 [Verification and limitations](#verification-and-limitations).
 
-## Quick and Hover (work in progress)
+## Quick and Hover
 
-The settings window exposes a **Quick** click mode and **Hover** controls.
-They are **source-only for now**: their native macOS behavior is still under
-active implementation and has not been validated. The current Quick trigger
-and Hover controls are therefore not documented as a supported workflow; use
-Standard mode for the documented interaction above. This section
-will be replaced with concrete, tested instructions once the wiring is
-complete. Settings copy that promises a trigger does not establish that the
-event tap consumes it.
+The settings window exposes a **Quick** click mode and **Hover** controls, and
+the macOS event tap in source consumes them. **Neither has been validated on
+live hardware**, so the following describes the intended controls, not a
+verified workflow. Standard mode remains the reference interaction.
+
+### Quick
+
+Quick requires **Enabled** and a valid same-side modifier/button pair. With
+the overlay closed, hold the configured Quick modifier and press its paired
+mouse button. The button opens the grid instead of acting on the application
+underneath. Its matching release remains consumed even if you release the
+modifier first. Selecting a subcell with the third key clicks immediately
+with the configured button. Changing configuration or revoking input clears
+Quick state; a release still owed by the tap must be observed before another
+Quick gesture can open the grid.
+
+### Hover
+
+Hover requires **Enabled**, **Hover** enabled and the configured hover hotkey
+active. A fresh physical press of a mapped direction key starts motion in that
+direction; another mapped direction switches to it without revoking input.
+A fresh press on the active direction toggles movement off and revokes input,
+even if a different physical key is mapped to that direction. Hover remains
+enabled in settings. Releasing the direction key driving motion also stops
+motion and revokes input. Repeats on a key already held or consumed are
+swallowed without restarting motion, revoking again or resetting pacing.
+The grid's `G` and `H` keys remain click actions while the overlay is open.
+`Esc` or disabling/revoking input stops motion and cancels the current
+authorization.
+
+While due (at most once every 16 ms), the event-timer loop requests a move of
+three points in the chosen direction on one axis, clamped to the pointer's
+display when the move is requested. It uses the same serialized posting gate
+as grid actions. These are requested movements, not a guarantee that macOS
+delivers them: native pointer movement and the actual step size await live
+measurement. A failed or cancelled request is not counted as the next pacing
+tick. Revoking Hover cancels its current authorization; a fresh authorization
+starts with an idle direction and fresh pacing bookkeeping. Revocation cannot
+recall already posted pointer events or erase held-key tracking or a matching
+Quick mouse-up still owed to the tap.
 
 ## Settings
 
@@ -80,8 +113,8 @@ The settings window has five pages: **General**, **Appearance**, **Actions**,
 **Permissions** and **About**.
 
 - **General** lets you choose the grid modifier, enable or pause K2M, choose
-  Standard or Quick click mode, configure the source-only Quick and Hover
-  controls, read a quick-start guide, and request a grid immediately with
+  Standard or Quick click mode, configure Quick and Hover, read a quick-start
+  guide, and request a grid immediately with
   **Open grid now**.
 - **Appearance** offers the Ion, Mint, Ember, Orchid and Rose accent colours,
   a **Backdrop opacity** slider from 10% to 96%, and a **Fade-in animation**
@@ -89,7 +122,7 @@ The settings window has five pages: **General**, **Appearance**, **Actions**,
   column tints stay fixed. The illustration is a static example of the
   renderer, not a live preview that follows your keyboard.
 - **Actions** is a reference for the click actions and the keys that trigger
-  them. It does not establish that Quick and Hover are wired to native input.
+  them, including the button used by Quick.
 - **Permissions** shows the current macOS Accessibility status, actions to
   request access or open System Settings, event-tap diagnostics, and the
   discovered displays with their sizes, scales and main/built-in badges.
@@ -183,14 +216,18 @@ Important defaults:
 | --- | --- |
 | Grid hotkey | Right Command |
 | Click mode | Standard |
+| Quick modifier / button | Left Command / Left click |
+| Hover | Enabled; Left Option; `W`/`A`/`S`/`D` and arrows |
 | Enabled | On |
 | Accent | Ion |
 | Backdrop opacity | 0.88 |
 | Fade-in animation | On |
 
-The source also defines fields and validation for the Quick and Hover
-controls. Those definitions are not a tested workflow; see
-[Quick and Hover](#quick-and-hover-work-in-progress).
+Quick and Hover settings persist like the other fields. Changing a valid
+setting revokes the current input authorization, so a pending hover movement
+or grid action from the older setting will not be posted; events already
+posted cannot be recalled. See [Quick and Hover](#quick-and-hover) for their
+intended controls and the native validation still required.
 
 ## Verification and limitations
 
@@ -210,6 +247,19 @@ controls. Those definitions are not a tested workflow; see
 - **Source-only features need live checks.** The tray menu, opening settings
   from it, and window behavior across Spaces, full-screen apps and multiple
   displays are implemented in source and await validation.
+- **Unexpected tap exit is handled in source, not live-validated.** If the
+  event-tap worker exits normally without a stop or an existing pause, the
+  handler revokes input authorization, clears local Hover motion and latches
+  the worker paused with a quit-and-reopen message. It retains records of keys
+  and mouse buttons the dropped tap may still own, including an owed Quick
+  mouse-up, instead of synthesizing a release. Injected tests can discharge
+  those records, but do not establish native release delivery, safety under
+  every thread interleaving or a general shutdown guarantee.
+- **Native input remains unproven.** Quick trigger/release filtering, Hover
+  motion, synthesized down/up delivery, modifier cleanup across chords and
+  tap gaps, and the pointer's behavior under focus changes still need
+  recorded testing on a real Mac. Serialized posting and pure policy tests do
+  not establish those results.
 
 ## Contributing and license
 

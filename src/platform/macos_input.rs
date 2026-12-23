@@ -134,10 +134,10 @@ impl ModifierGesture {
     /// Forget everything after an event-tap gap. No hotkey can fire until all
     /// keys observed before the gap have been released.
     pub fn reset(&mut self) {
-        self.held = 0;
-        self.keys_down.clear();
         self.candidate = None;
-        self.stale_sides = 0;
+        // An interruption does not release keys. Retain every observed hold
+        // (and an unseen startup release) so late ups cannot complete an old
+        // tap and the next clean press requires a neutral observed state.
         self.pristine = false;
     }
 
@@ -281,9 +281,9 @@ impl QuickMouse {
         }
     }
 
-    /// Forget the pairing after an event-tap gap. Never release a held button
-    /// from here; CoreGraphics owns its physical state.
-    pub fn reset(&mut self) {
+    /// Forget the pairing after an event-tap gap. Never use this for logical
+    /// cancellation: only the observed matching up may discharge the obligation.
+    pub fn reset_after_gap(&mut self) {
         self.opened_with = None;
     }
 }
@@ -460,15 +460,37 @@ mod tests {
     }
 
     #[test]
-    fn reset_after_missed_events_requires_a_fresh_tap() {
+    fn reset_retains_a_modifier_hold_until_its_release() {
         let mut g = ModifierGesture::new();
         g.on_flags_changed(RIGHT_COMMAND, CMD);
         g.reset();
+        assert_eq!(g.on_flags_changed(RIGHT_COMMAND, CMD), None, "a duplicate down");
         assert_eq!(release(&mut g, RIGHT_COMMAND, 0), None);
         g.on_flags_changed(RIGHT_COMMAND, CMD);
         assert_eq!(
             release(&mut g, RIGHT_COMMAND, 0),
             Some(Hotkey::RightCommand)
+        );
+    }
+
+    #[test]
+    fn reset_retains_a_nonmodifier_hold_without_reviving_a_missed_release() {
+        let mut g = ModifierGesture::new();
+        g.on_key_down(0, false);
+        g.reset();
+        g.on_flags_changed(RIGHT_COMMAND, CMD);
+        assert_eq!(release(&mut g, RIGHT_COMMAND, 0), None);
+        g.on_key_up(0);
+        g.on_flags_changed(RIGHT_COMMAND, CMD);
+        assert_eq!(release(&mut g, RIGHT_COMMAND, 0), Some(Hotkey::RightCommand));
+
+        let mut unseen = ModifierGesture::new();
+        assert_eq!(unseen.on_flags_changed(RIGHT_COMMAND, 0), None);
+        unseen.reset();
+        assert_eq!(
+            release(&mut unseen, RIGHT_COMMAND, CMD),
+            None,
+            "reset must not turn an unseen release into a candidate"
         );
     }
 
@@ -594,7 +616,7 @@ mod tests {
         assert!(!mouse.consume_up(Left));
 
         mouse.opened(Right);
-        mouse.reset();
+        mouse.reset_after_gap();
         assert!(!mouse.consume_up(Right));
         assert_eq!(mouse.pending_up(), None);
     }
