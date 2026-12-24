@@ -117,9 +117,10 @@ pub fn build_capability_report() -> CapabilityReport {
         is_untested_preview: false,
         permissions,
         workspace_note: Some(
-            "Key to Mouse runs as a menu bar accessory app with a non-activating floating overlay panel \
-             (CanJoinAllSpaces + FullScreenAuxiliary) and a MoveToActiveSpace Settings panel, so neither \
-             the overlay nor Settings pulls AeroSpace or macOS Spaces to another workspace."
+            "Settings opens as a standard macOS NSWindow so AeroSpace manages it on the workspace \
+             where you opened it (switching workspaces leaves it behind cleanly). Closing Settings \
+             returns K2M to a menu bar accessory app, while the Grid overlay uses a non-activating \
+             NSPanel that never shifts workspaces."
                 .to_string(),
         ),
         limitations: vec![

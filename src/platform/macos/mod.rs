@@ -14,19 +14,20 @@ use std::time::Instant;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSTimer};
 
 use crate::core::config::Config;
 use crate::core::grid::{Point, Rect, fade_in_factor};
-use crate::core::keys::{MouseAction, OsKind};
+use crate::core::keys::{LogicalKey, MouseAction, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
     AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
 };
 use crate::platform::macos::event_tap::{EventTapHandle, TapInput};
 use crate::platform::macos::windows::{
-    MenuBarTray, OverlayPanel, RgbaView, SettingsPanel, SettingsView, SettingsViewEvent,
+    MenuBarTray, OverlayPanel, RgbaView, SettingsEventCallback, SettingsView, SettingsViewEvent,
+    SettingsWindowDelegate, create_settings_window,
 };
 use crate::platform::{
     CapabilityReport, LaunchOptions, PlatformBackend, open_url_default, reveal_file_default,
@@ -34,7 +35,9 @@ use crate::platform::{
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
 use crate::render::overlay::{OverlayRenderParams, render_overlay};
-use crate::ui::settings::{SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState};
+use crate::ui::settings::{
+    SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
+};
 use crate::ui::theme;
 
 pub use permissions::macos_version_string;
@@ -105,7 +108,7 @@ impl MacOsBackend {
             phys_w,
             phys_h,
             self.last_scale,
-            config.opacity,
+            config,
             1.0,
         ));
         self.overlay_view.set_buffer(buf);
@@ -147,12 +150,7 @@ impl PlatformBackend for MacOsBackend {
         let phys_w = (session.display.width * f64::from(scale)).round().max(1.0) as u32;
         let phys_h = (session.display.height * f64::from(scale)).round().max(1.0) as u32;
         let buf = render_overlay(OverlayRenderParams::from_session(
-            &session,
-            phys_w,
-            phys_h,
-            scale,
-            config.opacity,
-            1.0,
+            &session, phys_w, phys_h, scale, config, 1.0,
         ));
         self.overlay_view.set_buffer(buf);
 
@@ -205,11 +203,13 @@ impl PlatformBackend for MacOsBackend {
 
 struct RuntimeController {
     mtm: MainThreadMarker,
+    started_at: Instant,
     config: Config,
     logger: AppLogger,
     engine: InputEngine,
     backend: MacOsBackend,
-    settings_panel: Retained<SettingsPanel>,
+    settings_window: Option<Retained<NSWindow>>,
+    _settings_delegate: Option<Retained<SettingsWindowDelegate>>,
     settings_view: Option<Retained<SettingsView>>,
     settings_state: SettingsState,
     egui_ctx: egui::Context,
@@ -291,29 +291,33 @@ impl RuntimeController {
 
     fn show_settings(&mut self) {
         self.capabilities = self.backend.capabilities();
-        let (display, _) = self.backend.active_display_under_pointer();
-        let center_x = display.x + (display.width - f64::from(SETTINGS_WIDTH_PTS)) * 0.5;
-        let center_y = display.y + (display.height - f64::from(SETTINGS_HEIGHT_PTS)) * 0.5;
-        let cg_rect = Rect::new(
-            center_x,
-            center_y,
-            f64::from(SETTINGS_WIDTH_PTS),
-            f64::from(SETTINGS_HEIGHT_PTS),
-        );
-        let ns_frame = mouse::cg_rect_to_ns_rect(cg_rect);
+        let app = NSApplication::sharedApplication(self.mtm);
+        // Switch to Regular policy while Settings is open so AeroSpace recognizes our
+        // AXStandardWindow NSWindow and keeps it strictly on the workspace where it lives.
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 
-        // Hide first so MoveToActiveSpace brings the panel onto the user's current workspace
-        // without switching macOS Spaces or AeroSpace workspaces.
-        self.settings_panel.orderOut(None);
-        self.settings_panel.setFrame_display(ns_frame, false);
-        if let Some(view) = &self.settings_view {
-            view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), ns_frame.size));
+        if let Some(win) = self.settings_window.clone() {
+            if !self.settings_visible {
+                let (display, _) = self.backend.active_display_under_pointer();
+                let center_x = display.x + (display.width - f64::from(SETTINGS_WIDTH_PTS)) * 0.5;
+                let center_y = display.y + (display.height - f64::from(SETTINGS_HEIGHT_PTS)) * 0.5;
+                let cg_rect = Rect::new(
+                    center_x,
+                    center_y,
+                    f64::from(SETTINGS_WIDTH_PTS),
+                    f64::from(SETTINGS_HEIGHT_PTS),
+                );
+                let ns_frame = mouse::cg_rect_to_ns_rect(cg_rect);
+                win.setFrame_display(ns_frame, false);
+            }
+            self.settings_visible = true;
+            self.repaint_settings();
+            win.makeKeyAndOrderFront(None);
+            if let Some(view) = &self.settings_view {
+                win.makeFirstResponder(Some(view));
+            }
         }
 
-        self.settings_visible = true;
-        self.repaint_settings();
-        self.settings_panel.makeKeyAndOrderFront(None);
-        let app = NSApplication::sharedApplication(self.mtm);
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
         self.logger.log(LogEvent::SettingsOpened);
@@ -326,7 +330,12 @@ impl RuntimeController {
             self.apply_effects(eff);
         }
         self.settings_visible = false;
-        self.settings_panel.orderOut(None);
+        if let Some(win) = &self.settings_window {
+            win.orderOut(None);
+        }
+        // Return to Accessory policy when hidden to the menu bar so K2M stays out of Dock/AeroSpace.
+        let app = NSApplication::sharedApplication(self.mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
         self.logger.log(LogEvent::SettingsHidden);
     }
 
@@ -360,13 +369,44 @@ impl RuntimeController {
                     modifiers: egui::Modifiers::NONE,
                 });
             }
-            SettingsViewEvent::KeyDown { key } => {
+            SettingsViewEvent::KeyDown { key, text, command } => {
                 if self.settings_state.is_capturing() {
                     let actions = self
                         .settings_state
                         .handle_captured_key(key, &mut self.config);
                     self.process_settings_actions(actions);
+                } else if command && key == LogicalKey::W {
+                    self.hide_settings();
+                    return;
+                } else {
+                    let modifiers = egui::Modifiers {
+                        command,
+                        mac_cmd: command,
+                        ..Default::default()
+                    };
+                    if let Some(ekey) = logical_to_egui_key(key) {
+                        self.egui_events.push(egui::Event::Key {
+                            key: ekey,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        });
+                    }
+                    if !command && let Some(chars) = text {
+                        self.egui_events.push(egui::Event::Text(chars));
+                    }
                 }
+            }
+            SettingsViewEvent::WindowResized => {
+                if self.settings_visible {
+                    self.repaint_settings();
+                }
+                return;
+            }
+            SettingsViewEvent::WindowCloseRequested => {
+                self.hide_settings();
+                return;
             }
             SettingsViewEvent::DragRequested => {
                 if let Some(view) = &self.settings_view {
@@ -379,13 +419,30 @@ impl RuntimeController {
     }
 
     fn repaint_settings(&mut self) {
-        let scale = self.settings_panel.backingScaleFactor() as f32;
+        let Some(win) = &self.settings_window else {
+            return;
+        };
+        let scale = win.backingScaleFactor() as f32;
         let ppp = scale.max(1.0);
+        // Use actual live content bounds so AeroSpace tiling / resizing reflows UI crisply.
+        let (width_pts, height_pts) = self
+            .settings_view
+            .as_ref()
+            .map(|v| {
+                let b = v.bounds();
+                (
+                    (b.size.width as f32).max(320.0),
+                    (b.size.height as f32).max(240.0),
+                )
+            })
+            .unwrap_or((SETTINGS_WIDTH_PTS, SETTINGS_HEIGHT_PTS));
+
         let events = std::mem::take(&mut self.egui_events);
         let raw_input = egui::RawInput {
+            time: Some(self.started_at.elapsed().as_secs_f64()),
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(SETTINGS_WIDTH_PTS, SETTINGS_HEIGHT_PTS),
+                egui::vec2(width_pts, height_pts),
             )),
             events,
             ..Default::default()
@@ -403,8 +460,8 @@ impl RuntimeController {
         self.egui_renderer
             .update_textures(&full_output.textures_delta);
         let primitives = self.egui_ctx.tessellate(full_output.shapes, ppp);
-        let phys_w = (SETTINGS_WIDTH_PTS * ppp).round().max(1.0) as u32;
-        let phys_h = (SETTINGS_HEIGHT_PTS * ppp).round().max(1.0) as u32;
+        let phys_w = (width_pts * ppp).round().max(1.0) as u32;
+        let phys_h = (height_pts * ppp).round().max(1.0) as u32;
         let mut buf = RgbaBuffer::new_transparent(phys_w, phys_h);
         self.egui_renderer
             .paint(&mut buf, ppp, &primitives, theme::CLEAR_PREMUL);
@@ -485,7 +542,7 @@ impl RuntimeController {
         // 1. Advance overlay fade-in animation smoothly.
         self.backend.tick_fade();
 
-        // 2. Advance smooth Hover movement while direction keys are held.
+        // 2. Advance smooth Hover movement (with mouse acceleration) while direction keys are held.
         if let Some(effect) = self.engine.tick_hover(dt) {
             self.apply_effects(vec![effect]);
         }
@@ -496,7 +553,6 @@ impl RuntimeController {
 pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("macOS UI must run on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
-    // Accessory policy: lives in the menu bar, never appears in Dock, never pulls AeroSpace workspaces.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
     logger.log(LogEvent::AppStarted {
@@ -512,25 +568,18 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
     let backend = MacOsBackend::new(mtm, Rc::clone(&tray_slot));
     let capabilities = backend.capabilities();
 
-    let init_frame = NSRect::new(
-        NSPoint::new(200.0, 200.0),
-        NSSize::new(
-            f64::from(SETTINGS_WIDTH_PTS),
-            f64::from(SETTINGS_HEIGHT_PTS),
-        ),
-    );
-    let settings_panel = SettingsPanel::new(mtm, init_frame);
-
     let start_hidden = options.start_hidden_override.unwrap_or(config.start_hidden)
         && !options.open_settings_immediately;
 
     let controller = Rc::new(RefCell::new(RuntimeController {
         mtm,
+        started_at: Instant::now(),
         config,
         logger,
         engine: InputEngine::new(),
         backend,
-        settings_panel,
+        settings_window: None,
+        _settings_delegate: None,
         settings_view: None,
         settings_state: SettingsState::new(OsKind::MacOs),
         egui_ctx: egui::Context::default(),
@@ -543,23 +592,36 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
         settings_visible: false,
     }));
 
-    // Load embedded icons if present on disk/binary (Phase 5 wires embedded PNG bytes).
     load_embedded_ui_icon(&controller);
 
-    // Wire interactive SettingsView into SettingsPanel.
-    let ctrl_for_view = Rc::clone(&controller);
+    let init_frame = NSRect::new(
+        NSPoint::new(200.0, 200.0),
+        NSSize::new(
+            f64::from(SETTINGS_WIDTH_PTS),
+            f64::from(SETTINGS_HEIGHT_PTS),
+        ),
+    );
+
+    let ctrl_for_events = Rc::clone(&controller);
+    let event_cb: SettingsEventCallback = Rc::new(RefCell::new(Box::new(move |ev| {
+        if let Ok(mut ctrl) = ctrl_for_events.try_borrow_mut() {
+            ctrl.handle_settings_event(ev);
+        }
+    })));
+
+    let delegate = SettingsWindowDelegate::new(mtm, Rc::clone(&event_cb));
+    let settings_window = create_settings_window(mtm, init_frame, &delegate);
     let settings_view = SettingsView::new(
         mtm,
         NSRect::new(NSPoint::new(0.0, 0.0), init_frame.size),
-        Box::new(move |ev| {
-            if let Ok(mut ctrl) = ctrl_for_view.try_borrow_mut() {
-                ctrl.handle_settings_event(ev);
-            }
-        }),
+        event_cb,
     );
+    settings_window.setContentView(Some(&settings_view));
+
     {
         let mut ctrl = controller.borrow_mut();
-        ctrl.settings_panel.setContentView(Some(&settings_view));
+        ctrl.settings_window = Some(settings_window);
+        ctrl._settings_delegate = Some(delegate);
         ctrl.settings_view = Some(settings_view);
     }
 
@@ -583,10 +645,10 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
     );
     *tray_slot.borrow_mut() = Some(tray);
 
-    // Install CGEventTap (if Accessibility is granted; otherwise retry periodically on timer).
+    // Install CGEventTap (auto-retries once Accessibility is granted).
     try_install_event_tap(&controller);
 
-    // 60 Hz timer for smooth overlay fade-in, Hover pointer movement, and permission auto-detection.
+    // 60 Hz timer for smooth overlay fade-in, Hover pointer movement, and permission polling.
     let ctrl_tick = Rc::clone(&controller);
     let timer_block = RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
         let should_retry_tap = {
@@ -647,7 +709,6 @@ fn try_install_event_tap(controller: &Rc<RefCell<RuntimeController>>) {
     });
 }
 
-/// Loads the embedded 128x128 app icon into the Settings UI.
 fn load_embedded_ui_icon(controller: &Rc<RefCell<RuntimeController>>) {
     if let Some((w, h, rgba)) = crate::icons::decode_app_icon_128() {
         let mut ctrl = controller.borrow_mut();

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use k2m::core::config::{ClickMode, Config};
-use k2m::core::grid::{MAX_OPACITY, MIN_OPACITY};
+use k2m::core::grid::{DEFAULT_PALETTE, MAX_OPACITY, MIN_OPACITY};
 use k2m::core::keys::OsKind;
 use k2m::core::logging::AppLogger;
 use k2m::core::state::GridStage;
@@ -116,13 +116,35 @@ fn render_verification_screenshots(out_dir: &std::path::Path) -> std::io::Result
     let h = 900u32;
     let backdrop = make_sample_desktop_backdrop(w, h);
 
-    for (name, opacity, stage) in [
-        ("overlay-55.png", 0.55f32, GridStage::AwaitingColumn),
-        ("overlay-10.png", MIN_OPACITY, GridStage::AwaitingColumn),
-        ("overlay-96.png", MAX_OPACITY, GridStage::AwaitingColumn),
+    for (name, opacity, tinted, stage) in [
+        (
+            "overlay-50-clear.png",
+            0.50f32,
+            false,
+            GridStage::AwaitingColumn,
+        ),
+        (
+            "overlay-10.png",
+            MIN_OPACITY,
+            false,
+            GridStage::AwaitingColumn,
+        ),
+        (
+            "overlay-100.png",
+            MAX_OPACITY,
+            false,
+            GridStage::AwaitingColumn,
+        ),
+        (
+            "overlay-custom-colors.png",
+            0.50f32,
+            true,
+            GridStage::AwaitingColumn,
+        ),
         (
             "overlay-subgrid.png",
-            0.55f32,
+            0.50f32,
+            false,
             GridStage::AwaitingSubCell { col: 2, row: 12 },
         ),
     ] {
@@ -133,6 +155,9 @@ fn render_verification_screenshots(out_dir: &std::path::Path) -> std::io::Result
             opacity,
             fade_factor: 1.0,
             stage,
+            column_tints_enabled: tinted,
+            column_colors: DEFAULT_PALETTE,
+            column_colors_mirrored: false,
         });
         let comp = ov.composite_over(&backdrop);
         comp.save_png(&out_dir.join(name))?;

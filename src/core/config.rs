@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::grid::{DEFAULT_OPACITY, clamp_opacity};
+use crate::core::grid::{DEFAULT_OPACITY, DEFAULT_PALETTE, Rgb, clamp_opacity};
 use crate::core::keys::{HoverDirection, LogicalKey, ModifierFamily, ModifierKey, OsKind};
 
 pub const MIN_HOVER_SPEED: f32 = 150.0;
 pub const MAX_HOVER_SPEED: f32 = 2000.0;
 pub const DEFAULT_HOVER_SPEED: f32 = 650.0;
+pub const MIN_HOVER_ACCEL: f32 = 0.0;
+pub const MAX_HOVER_ACCEL: f32 = 10.0;
+pub const DEFAULT_HOVER_ACCEL: f32 = 2.5;
 pub const DEFAULT_FADE_DURATION_MS: u32 = 160;
 
 /// Grid click mode selected on the Actions settings page.
@@ -97,6 +100,12 @@ pub struct Config {
     pub schema_version: u32,
     pub start_hidden: bool,
     pub opacity: f32,
+    /// When false (default), the overlay is completely clear with no column color tint.
+    pub column_tints_enabled: bool,
+    /// Five user-configurable colors mapped across the overlay columns (left to right by default).
+    pub column_colors: [Rgb; 5],
+    /// Optional symmetry toggle: false = left to right (1..5), true = mirrored edges to center.
+    pub column_colors_mirrored: bool,
     pub fade_in_enabled: bool,
     pub fade_in_duration_ms: u32,
     pub click_mode: ClickMode,
@@ -106,6 +115,8 @@ pub struct Config {
     pub hover_primary: HoverKeyBindings,
     pub hover_secondary: HoverKeyBindings,
     pub hover_speed_px_per_sec: f32,
+    /// Hover mouse acceleration (0.0 = constant speed, up to 10.0 = rapid acceleration while held).
+    pub hover_acceleration: f32,
 }
 
 impl Default for Config {
@@ -114,6 +125,9 @@ impl Default for Config {
             schema_version: 1,
             start_hidden: false,
             opacity: DEFAULT_OPACITY,
+            column_tints_enabled: false,
+            column_colors: DEFAULT_PALETTE,
+            column_colors_mirrored: false,
             fade_in_enabled: true,
             fade_in_duration_ms: DEFAULT_FADE_DURATION_MS,
             click_mode: ClickMode::Standard,
@@ -123,6 +137,7 @@ impl Default for Config {
             hover_primary: HoverKeyBindings::default_primary(),
             hover_secondary: HoverKeyBindings::default_secondary(),
             hover_speed_px_per_sec: DEFAULT_HOVER_SPEED,
+            hover_acceleration: DEFAULT_HOVER_ACCEL,
         }
     }
 }
@@ -138,6 +153,13 @@ impl Config {
             self.hover_speed_px_per_sec = self
                 .hover_speed_px_per_sec
                 .clamp(MIN_HOVER_SPEED, MAX_HOVER_SPEED);
+        }
+        if self.hover_acceleration.is_nan() {
+            self.hover_acceleration = DEFAULT_HOVER_ACCEL;
+        } else {
+            self.hover_acceleration = self
+                .hover_acceleration
+                .clamp(MIN_HOVER_ACCEL, MAX_HOVER_ACCEL);
         }
     }
 

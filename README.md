@@ -14,15 +14,10 @@
 ### 1. Full-Screen Translucent Grid Overlay
 - Covers the display currently under the pointer with square corners, no sidebar, and no overlay hint clutter.
 - Click-through and non-activating—never steals focus from your active app or moves workspaces in tiling window managers (such as AeroSpace on macOS).
-- **10 full-height columns** (`A S D F G H J K L ;`) with mirrored edge-to-center column tints:
-  - `A` & `;` — orange
-  - `S` & `L` — light orange
-  - `D` & `K` — golden yellow
-  - `F` & `J` — yellow-green
-  - `G` & `H` — pale green
+- **10 full-height columns** (`A S D F G H J K L ;`), **clear by default** (no rainbow hue) with optional 5-slot custom column colors configurable left-to-right (or mirrored) using a square color picker, RGB 0–255 controls, or double-click hex entry.
 - **30 rows per column:** `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - **10 × 3 sub-grid** inside the chosen cell (`QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
-- **Opacity slider** from **10%** (nearly transparent) to **96%**, scaling the entire overlay including tints.
+- **Opacity slider** from **10%** (nearly transparent) to **100%** (presets: `10%`, `50%`, `100%`), scaling the entire overlay including any enabled tints.
 - Optional smooth **fade-in animation** (~160 ms ease-out).
 
 ### 2. Solo-Tap Modifier Hotkeys & Click Modes
@@ -44,7 +39,7 @@
 
 ### 3. Hover Mode
 - Separate continuous pointer mode with its own solo-tap hotkey (default: **Left Option** / **Left Alt**). Tap to enter; tap again or press `Esc` to leave.
-- Pointer moves smoothly while a direction key is held and stops immediately upon release.
+- Pointer moves smoothly while a direction key is held (with adjustable **Pointer speed** and **Mouse acceleration** sliders) and stops immediately upon release.
 - `G` left-clicks and `H` right-clicks while staying in Hover mode.
 - Both **WASD** and **Arrow keys** work by default (shown side by side in two columns in Settings) and every direction can be customized with automatic conflict prevention.
 
@@ -57,13 +52,13 @@
 
 ## Screenshots
 
-| Overlay (55% opacity) | Overlay Sub-Grid (`D D`) |
+| Overlay (50% Clear Default) | Overlay (5 Custom Colors) |
 | --- | --- |
-| ![Overlay at 55% opacity](docs/screenshots/overlay-55.png) | ![Overlay with 10x3 sub-grid](docs/screenshots/overlay-subgrid.png) |
+| ![Clear overlay at 50% opacity](docs/screenshots/overlay-50-clear.png) | ![Overlay with custom 5-color hues](docs/screenshots/overlay-custom-colors.png) |
 
 | Settings — Appearance | Settings — Actions |
 | --- | --- |
-| ![Settings Appearance tab](docs/screenshots/settings-appearance.png) | ![Settings Actions tab](docs/screenshots/settings-actions-standard.png) |
+| ![Settings Appearance tab](docs/screenshots/settings-appearance.png) | ![Settings Actions tab](docs/screenshots/settings-actions-quick.png) |
 
 ---
 
@@ -79,7 +74,7 @@ Requires a recent stable Rust toolchain (`cargo`, `rustc`).
 On macOS, grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** (and **Input Monitoring** if prompted). K2M automatically activates global hotkeys once permission is granted.
 
 #### AeroSpace / Tiling Window Manager Behavior on macOS
-K2M runs with `NSApplicationActivationPolicyAccessory` (`LSUIElement = true`), presents its overlay in a borderless non-activating `NSPanel` (`CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`), and hides/re-opens its square-cornered Settings `NSPanel` with `MoveToActiveSpace`. Neither the overlay nor Settings switches spaces or AeroSpace workspaces.
+When Settings is open, K2M presents a standard macOS `NSWindow` (`AXStandardWindow`) under `NSApplicationActivationPolicyRegular` so AeroSpace manages it on the workspace where it was opened (switching workspaces leaves Settings cleanly behind on its workspace). Closing Settings hides K2M back to the menu bar (`NSApplicationActivationPolicyAccessory`). Meanwhile, the Grid overlay always uses a borderless non-activating `NSPanel` (`CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`, never activating the app), so triggering the overlay never moves workspaces.
 
 ### Windows 11 *(Untested Preview)*
 ```powershell

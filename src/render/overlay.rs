@@ -1,38 +1,35 @@
 //! Pixel-accurate translucent full-screen grid & sub-grid overlay renderer.
-//! Renders identical square-cornered overlays across macOS, Windows 11, and Linux.
+//! Renders clear by default (no rainbow hue) or with 5 user-customizable column colors.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 
+use crate::core::config::Config;
 use crate::core::grid::{
-    COLUMN_COUNT, COLUMN_LABELS, ROW_COUNT, ROW_LABELS, Rgb, SUBGRID_COLS, SUBGRID_LABELS,
-    SUBGRID_ROWS, column_tint_rgb, overlay_alphas,
+    COLUMN_COUNT, COLUMN_LABELS, DEFAULT_PALETTE, ROW_COUNT, ROW_LABELS, Rgb, SUBGRID_COLS,
+    SUBGRID_LABELS, SUBGRID_ROWS, overlay_alphas, resolve_column_tint,
 };
 use crate::core::state::{GridSession, GridStage};
 use crate::render::canvas::RgbaBuffer;
 
 const WHITE: Rgb = Rgb::new(255, 255, 255);
-const SUBGRID_PANEL_DARK: Rgb = Rgb::new(24, 28, 34);
+const LABEL_SHADOW: Rgb = Rgb::new(14, 16, 20);
+const SUBGRID_PANEL_DARK: Rgb = Rgb::new(22, 26, 32);
 
 /// Cached rasterized coverage bitmap for a single ASCII glyph at a specific pixel height.
 struct RasterGlyph {
     width: usize,
     height: usize,
-    offset_x: f32,
-    offset_y: f32,
-    advance: f32,
     alpha: Vec<u8>,
 }
 
-/// Overlay font holder using `egui`'s bundled clean thin sans-serif font (`Ubuntu-Light`).
 static OVERLAY_FONT: OnceLock<FontArc> = OnceLock::new();
 
 fn overlay_font() -> &'static FontArc {
     OVERLAY_FONT.get_or_init(|| {
         let defs = egui::FontDefinitions::default();
-        // Prefer Ubuntu-Light for crisp thin labels matching the overlay design.
         if let Some(data) = defs
             .font_data
             .get("Ubuntu-Light")
@@ -54,6 +51,9 @@ pub struct OverlayRenderParams {
     pub opacity: f32,
     pub fade_factor: f32,
     pub stage: GridStage,
+    pub column_tints_enabled: bool,
+    pub column_colors: [Rgb; 5],
+    pub column_colors_mirrored: bool,
 }
 
 impl OverlayRenderParams {
@@ -62,22 +62,39 @@ impl OverlayRenderParams {
         phys_width: u32,
         phys_height: u32,
         scale_factor: f32,
-        opacity: f32,
+        config: &Config,
         fade_factor: f32,
     ) -> Self {
         Self {
             width: phys_width,
             height: phys_height,
             scale_factor: scale_factor.max(1.0),
-            opacity,
+            opacity: config.opacity,
             fade_factor,
             stage: session.stage,
+            column_tints_enabled: config.column_tints_enabled,
+            column_colors: config.column_colors,
+            column_colors_mirrored: config.column_colors_mirrored,
+        }
+    }
+
+    pub fn clear_default(width: u32, height: u32, opacity: f32, stage: GridStage) -> Self {
+        Self {
+            width,
+            height,
+            scale_factor: 1.0,
+            opacity,
+            fade_factor: 1.0,
+            stage,
+            column_tints_enabled: false,
+            column_colors: DEFAULT_PALETTE,
+            column_colors_mirrored: false,
         }
     }
 }
 
 /// Renders the full-screen 10x30 translucent grid (and 10x3 sub-grid when a cell is selected).
-/// Produces square corners with no sidebar and no instructional text on the overlay.
+/// Clear by default (no column tint fill); applies the user's 5 custom colors when enabled.
 pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
     let mut buf = RgbaBuffer::new_transparent(params.width, params.height);
     if params.width == 0 || params.height == 0 || params.fade_factor <= 0.001 {
@@ -103,17 +120,25 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
         _ => None,
     };
 
-    // 1. Mirrored column tints across all 10 full-height columns.
-    for col in 0..COLUMN_COUNT {
-        let x0 = ((col as f64 * w) / COLUMN_COUNT as f64).round() as i32;
-        let x1 = (((col + 1) as f64 * w) / COLUMN_COUNT as f64).round() as i32;
-        let tint = column_tint_rgb(col);
-        let col_alpha = match selected_col {
-            None => alphas.column_tint,
-            Some(sel) if sel == col => alphas.active_column_tint,
-            Some(_) => alphas.dimmed_column_tint,
-        };
-        buf.fill_rect_rgb(x0, 0, x1, params.height as i32, tint, col_alpha);
+    // 1. Optional custom 5-color column tints (skipped when clear default is active).
+    if params.column_tints_enabled {
+        for col in 0..COLUMN_COUNT {
+            if let Some(tint) = resolve_column_tint(
+                col,
+                true,
+                &params.column_colors,
+                params.column_colors_mirrored,
+            ) {
+                let x0 = ((col as f64 * w) / COLUMN_COUNT as f64).round() as i32;
+                let x1 = (((col + 1) as f64 * w) / COLUMN_COUNT as f64).round() as i32;
+                let col_alpha = match selected_col {
+                    None => alphas.column_tint,
+                    Some(sel) if sel == col => alphas.active_column_tint,
+                    Some(_) => alphas.dimmed_column_tint,
+                };
+                buf.fill_rect_rgb(x0, 0, x1, params.height as i32, tint, col_alpha);
+            }
+        }
     }
 
     // 2. Thin white horizontal row lines (30 rows).
@@ -129,7 +154,7 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
         );
     }
 
-    // 3. Thin white vertical column dividers (10 columns) and crisp outer edges.
+    // 3. Thin white vertical column dividers (10 columns).
     for col in 1..COLUMN_COUNT {
         let x = ((col as f64 * w) / COLUMN_COUNT as f64).round() as i32;
         buf.fill_rect_rgb(
@@ -159,6 +184,7 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
     let cell_w = (w / COLUMN_COUNT as f64) as f32;
     let label_px = (cell_h * 0.56).clamp(9.0 * scale, (cell_w * 0.24).max(10.0 * scale));
     let mut glyph_cache = build_glyph_cache(label_px);
+    let draw_shadow = !params.column_tints_enabled;
 
     for (col, col_str) in COLUMN_LABELS.iter().enumerate() {
         let x0 = ((col as f64 * w) / COLUMN_COUNT as f64) as f32;
@@ -172,7 +198,6 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
         };
 
         for (row, row_str) in ROW_LABELS.iter().enumerate() {
-            // Skip normal cell label when this exact cell is showing the 10x3 sub-grid.
             if selected_cell == Some((col, row)) {
                 continue;
             }
@@ -181,7 +206,6 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
             let cy = (y0 + y1) * 0.5;
 
             let row_ch = row_str.chars().next().unwrap_or(' ');
-            // Column letter positioned at ~34% of cell width, row letter at ~66% of cell width.
             draw_centered_char(
                 &mut buf,
                 &mut glyph_cache,
@@ -190,6 +214,8 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
                 x0 + cw * 0.34,
                 cy,
                 label_alpha,
+                draw_shadow,
+                line_px,
             );
             draw_centered_char(
                 &mut buf,
@@ -199,6 +225,8 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
                 x0 + cw * 0.66,
                 cy,
                 label_alpha,
+                draw_shadow,
+                line_px,
             );
         }
     }
@@ -212,23 +240,18 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
         let cw = (x1 - x0) as f64;
         let ch = (y1 - y0) as f64;
 
-        // Subtle contrasting backdrop inside the active cell so tiny 10x3 labels stay legible.
         buf.fill_rect_rgb(x0, y0, x1, y1, SUBGRID_PANEL_DARK, alphas.subgrid_bg);
 
-        // Internal sub-grid vertical lines (10 columns).
         for sc in 1..SUBGRID_COLS {
             let sx = x0 + ((sc as f64 * cw) / SUBGRID_COLS as f64).round() as i32;
             buf.fill_rect_rgb(sx, y0, sx + line_px, y1, WHITE, alphas.subgrid_line * 0.72);
         }
-        // Internal sub-grid horizontal lines (3 rows).
         for sr in 1..SUBGRID_ROWS {
             let sy = y0 + ((sr as f64 * ch) / SUBGRID_ROWS as f64).round() as i32;
             buf.fill_rect_rgb(x0, sy, x1, sy + line_px, WHITE, alphas.subgrid_line * 0.72);
         }
-        // Crisp outer cell frame.
         buf.stroke_rect_rgb([x0, y0, x1, y1], line_px, WHITE, alphas.subgrid_line);
 
-        // Centered sub-grid character labels.
         let sub_w = (cw / SUBGRID_COLS as f64) as f32;
         let sub_h = (ch / SUBGRID_ROWS as f64) as f32;
         let sub_px = (sub_h * 0.86).min(sub_w * 0.85).max(7.0 * scale);
@@ -252,11 +275,12 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
                     scx,
                     scy,
                     alphas.subgrid_label,
+                    false,
+                    line_px,
                 );
             }
         }
 
-        // Standard mode step 3: subtly highlight chosen sub-cell while awaiting click action key.
         if let GridStage::AwaitingAction {
             sub_col, sub_row, ..
         } = params.stage
@@ -296,7 +320,6 @@ fn rasterize_char(ch: char, px_height: f32) -> RasterGlyph {
     let scale = PxScale::from(px_height);
     let scaled = font.as_scaled(scale);
     let glyph_id = scaled.glyph_id(ch);
-    let advance = scaled.h_advance(glyph_id);
     let glyph = glyph_id.with_scale_and_position(scale, ab_glyph::point(0.0, scaled.ascent()));
 
     if let Some(outlined) = font.outline_glyph(glyph) {
@@ -314,23 +337,18 @@ fn rasterize_char(ch: char, px_height: f32) -> RasterGlyph {
         RasterGlyph {
             width,
             height,
-            offset_x: bounds.min.x,
-            offset_y: bounds.min.y,
-            advance,
             alpha,
         }
     } else {
         RasterGlyph {
             width: 0,
             height: 0,
-            offset_x: 0.0,
-            offset_y: 0.0,
-            advance,
             alpha: Vec::new(),
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_centered_char(
     buf: &mut RgbaBuffer,
     cache: &mut HashMap<char, RasterGlyph>,
@@ -339,6 +357,8 @@ fn draw_centered_char(
     center_x: f32,
     center_y: f32,
     alpha: f32,
+    with_shadow: bool,
+    shadow_offset: i32,
 ) {
     if alpha <= 0.002 {
         return;
@@ -350,10 +370,33 @@ fn draw_centered_char(
         return;
     }
 
-    // Center visually on the glyph's rendered bounding box for clean vertical & horizontal alignment.
-    let _ = (glyph.offset_x, glyph.offset_y, glyph.advance);
     let start_x = (center_x - glyph.width as f32 * 0.5).round() as i32;
     let start_y = (center_y - glyph.height as f32 * 0.5).round() as i32;
+
+    if with_shadow {
+        let shadow_a = alpha * 0.55;
+        for gy in 0..glyph.height {
+            let py = start_y + gy as i32 + shadow_offset;
+            if py < 0 || py >= buf.height as i32 {
+                continue;
+            }
+            for gx in 0..glyph.width {
+                let cov = glyph.alpha[gy * glyph.width + gx];
+                if cov == 0 {
+                    continue;
+                }
+                let px = start_x + gx as i32 + shadow_offset;
+                buf.blend_straight(
+                    px,
+                    py,
+                    LABEL_SHADOW.r,
+                    LABEL_SHADOW.g,
+                    LABEL_SHADOW.b,
+                    (f32::from(cov) / 255.0) * shadow_a,
+                );
+            }
+        }
+    }
 
     for gy in 0..glyph.height {
         let py = start_y + gy as i32;
@@ -379,79 +422,104 @@ mod tests {
 
     #[test]
     fn fade_zero_produces_completely_transparent_overlay() {
-        let buf = render_overlay(OverlayRenderParams {
-            width: 640,
-            height: 360,
-            scale_factor: 1.0,
-            opacity: 0.55,
-            fade_factor: 0.0,
-            stage: GridStage::AwaitingColumn,
-        });
+        let mut params =
+            OverlayRenderParams::clear_default(640, 360, 0.50, GridStage::AwaitingColumn);
+        params.fade_factor = 0.0;
+        let buf = render_overlay(params);
         assert!(buf.data.iter().all(|&b| b == 0));
     }
 
     #[test]
-    fn low_opacity_is_nearly_transparent_and_high_opacity_is_strong() {
-        let low = render_overlay(OverlayRenderParams {
+    fn clear_default_leaves_cell_interior_completely_transparent() {
+        let buf = render_overlay(OverlayRenderParams::clear_default(
+            1000,
+            600,
+            0.50,
+            GridStage::AwaitingColumn,
+        ));
+        // Sample an interior pixel away from grid lines and letters.
+        let idx = (4 * 1000 + 6) * 4;
+        assert_eq!(buf.data[idx + 3], 0);
+    }
+
+    #[test]
+    fn tinted_low_opacity_is_nearly_transparent_and_high_opacity_is_strong() {
+        let base = OverlayRenderParams {
             width: 640,
             height: 360,
             scale_factor: 1.0,
             opacity: MIN_OPACITY,
             fade_factor: 1.0,
             stage: GridStage::AwaitingColumn,
-        });
+            column_tints_enabled: true,
+            column_colors: DEFAULT_PALETTE,
+            column_colors_mirrored: false,
+        };
+        let low = render_overlay(base);
         let high = render_overlay(OverlayRenderParams {
-            width: 640,
-            height: 360,
-            scale_factor: 1.0,
             opacity: MAX_OPACITY,
-            fade_factor: 1.0,
-            stage: GridStage::AwaitingColumn,
+            ..base
         });
 
-        // Sample interior background pixel in column 0 (away from lines and labels).
         let idx = (6 * 640 + 6) * 4;
         assert!(low.data[idx + 3] > 0 && low.data[idx + 3] < 32);
-        assert!(high.data[idx + 3] > 200);
+        assert!(high.data[idx + 3] > 220);
     }
 
     #[test]
-    fn rendered_column_tints_mirror_left_to_right() {
-        let buf = render_overlay(OverlayRenderParams {
+    fn custom_five_colors_render_left_to_right_and_mirrored() {
+        let custom = [
+            Rgb::new(255, 0, 0),
+            Rgb::new(0, 255, 0),
+            Rgb::new(0, 0, 255),
+            Rgb::new(255, 255, 0),
+            Rgb::new(255, 0, 255),
+        ];
+        let ltr = render_overlay(OverlayRenderParams {
             width: 1000,
             height: 600,
             scale_factor: 1.0,
-            opacity: 0.55,
+            opacity: 0.50,
             fade_factor: 1.0,
             stage: GridStage::AwaitingColumn,
+            column_tints_enabled: true,
+            column_colors: custom,
+            column_colors_mirrored: false,
         });
-        // Pick a pure tint pixel (top-left interior of col 0 vs col 9).
-        let left_idx = (3 * 1000 + 4) * 4;
-        let right_idx = (3 * 1000 + 904) * 4;
-        assert_eq!(
-            &buf.data[left_idx..left_idx + 4],
-            &buf.data[right_idx..right_idx + 4]
-        );
+        let col0 = (3 * 1000 + 4) * 4;
+        let col1 = (3 * 1000 + 104) * 4;
+        let col9 = (3 * 1000 + 904) * 4;
+        assert_eq!(&ltr.data[col0..col0 + 4], &ltr.data[col1..col1 + 4]);
+        assert_ne!(&ltr.data[col0..col0 + 4], &ltr.data[col9..col9 + 4]);
+
+        let mir = render_overlay(OverlayRenderParams {
+            width: 1000,
+            height: 600,
+            scale_factor: 1.0,
+            opacity: 0.50,
+            fade_factor: 1.0,
+            stage: GridStage::AwaitingColumn,
+            column_tints_enabled: true,
+            column_colors: custom,
+            column_colors_mirrored: true,
+        });
+        assert_eq!(&mir.data[col0..col0 + 4], &mir.data[col9..col9 + 4]);
     }
 
     #[test]
     fn subgrid_stage_renders_distinct_cell_content() {
-        let base = render_overlay(OverlayRenderParams {
-            width: 1000,
-            height: 600,
-            scale_factor: 1.0,
-            opacity: 0.55,
-            fade_factor: 1.0,
-            stage: GridStage::AwaitingColumn,
-        });
-        let sub = render_overlay(OverlayRenderParams {
-            width: 1000,
-            height: 600,
-            scale_factor: 1.0,
-            opacity: 0.55,
-            fade_factor: 1.0,
-            stage: GridStage::AwaitingSubCell { col: 2, row: 12 },
-        });
+        let base = render_overlay(OverlayRenderParams::clear_default(
+            1000,
+            600,
+            0.50,
+            GridStage::AwaitingColumn,
+        ));
+        let sub = render_overlay(OverlayRenderParams::clear_default(
+            1000,
+            600,
+            0.50,
+            GridStage::AwaitingSubCell { col: 2, row: 12 },
+        ));
         assert_ne!(base.data, sub.data);
     }
 }

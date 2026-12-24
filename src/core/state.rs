@@ -44,6 +44,8 @@ pub struct GridSession {
 pub struct HoverSession {
     pub held: BTreeSet<HoverDirection>,
     pub speed_px_per_sec: f32,
+    pub acceleration: f32,
+    pub hold_secs: f32,
 }
 
 /// Top-level keyboard control mode.
@@ -230,6 +232,8 @@ impl InputEngine {
                 self.mode = AppMode::Hover(HoverSession {
                     held: BTreeSet::new(),
                     speed_px_per_sec: config.hover_speed_px_per_sec,
+                    acceleration: config.hover_acceleration,
+                    hold_secs: 0.0,
                 });
                 effects.push(EngineEffect::HoverStateChanged { active: true });
             }
@@ -237,6 +241,8 @@ impl InputEngine {
                 self.mode = AppMode::Hover(HoverSession {
                     held: BTreeSet::new(),
                     speed_px_per_sec: config.hover_speed_px_per_sec,
+                    acceleration: config.hover_acceleration,
+                    hold_secs: 0.0,
                 });
                 effects.push(EngineEffect::HoverStateChanged { active: true });
             }
@@ -431,10 +437,14 @@ impl InputEngine {
         if let Some(dir) = config.hover_direction_for_key(key) {
             if let AppMode::Hover(hover) = &mut self.mode {
                 hover.speed_px_per_sec = config.hover_speed_px_per_sec;
+                hover.acceleration = config.hover_acceleration;
                 if pressed {
                     hover.held.insert(dir);
                 } else {
                     hover.held.remove(&dir);
+                    if hover.held.is_empty() {
+                        hover.hold_secs = 0.0;
+                    }
                 }
             }
             return (KeyDisposition::Consume, Vec::new());
@@ -458,12 +468,13 @@ impl InputEngine {
         (KeyDisposition::PassThrough, Vec::new())
     }
 
-    /// Advances smooth pointer movement for Hover mode over elapsed `dt_secs`.
-    pub fn tick_hover(&self, dt_secs: f32) -> Option<EngineEffect> {
-        let AppMode::Hover(hover) = &self.mode else {
+    /// Advances smooth pointer movement (with optional acceleration ramp) over `dt_secs`.
+    pub fn tick_hover(&mut self, dt_secs: f32) -> Option<EngineEffect> {
+        let AppMode::Hover(hover) = &mut self.mode else {
             return None;
         };
         if hover.held.is_empty() || dt_secs <= 0.0 || dt_secs.is_nan() {
+            hover.hold_secs = 0.0;
             return None;
         }
         let mut vx: f64 = 0.0;
@@ -482,9 +493,22 @@ impl InputEngine {
         }
         let mag = (vx * vx + vy * vy).sqrt();
         if mag <= f64::EPSILON {
+            hover.hold_secs = 0.0;
             return None;
         }
-        let dist = f64::from(hover.speed_px_per_sec) * f64::from(dt_secs.min(0.1));
+        let dt = dt_secs.min(0.1);
+        let base = f64::from(hover.speed_px_per_sec);
+        let accel = f64::from(hover.acceleration.max(0.0));
+        let eff_speed = if accel <= 1e-4 {
+            base
+        } else {
+            let start_speed = base * 0.60;
+            let max_speed = base * (1.0 + accel * 0.35);
+            (start_speed + base * accel * 0.55 * f64::from(hover.hold_secs)).min(max_speed)
+        };
+        hover.hold_secs = (hover.hold_secs + dt).min(10.0);
+
+        let dist = eff_speed * f64::from(dt);
         Some(EngineEffect::MovePointerRelative {
             dx: (vx / mag) * dist,
             dy: (vy / mag) * dist,
@@ -677,7 +701,10 @@ mod tests {
     #[test]
     fn hover_mode_moves_while_held_stops_on_release_and_clicks() {
         let mut engine = InputEngine::new();
-        let cfg = Config::default();
+        let cfg = Config {
+            hover_acceleration: 0.0,
+            ..Config::default()
+        };
 
         // Tap Left Option -> enter Hover mode
         engine.on_modifier_event(ModifierKey::LeftOption, true, 100, display(), &cfg);
@@ -733,6 +760,40 @@ mod tests {
             vec![EngineEffect::HoverStateChanged { active: false }]
         );
         assert_eq!(engine.mode(), &AppMode::Idle);
+    }
+
+    #[test]
+    fn hover_acceleration_ramps_while_held_and_resets_on_release() {
+        let mut engine = InputEngine::new();
+        let cfg = Config {
+            hover_speed_px_per_sec: 600.0,
+            hover_acceleration: 5.0,
+            ..Config::default()
+        };
+        engine.toggle_hover(&cfg);
+        engine.on_key_event(LogicalKey::D, true, &cfg);
+
+        let first = match engine.tick_hover(0.05).unwrap() {
+            EngineEffect::MovePointerRelative { dx, .. } => dx,
+            _ => panic!("expected move"),
+        };
+        for _ in 0..8 {
+            let _ = engine.tick_hover(0.05);
+        }
+        let later = match engine.tick_hover(0.05).unwrap() {
+            EngineEffect::MovePointerRelative { dx, .. } => dx,
+            _ => panic!("expected move"),
+        };
+        assert!(later > first * 1.5);
+
+        // Release and press again -> resets back to initial precise speed.
+        engine.on_key_event(LogicalKey::D, false, &cfg);
+        engine.on_key_event(LogicalKey::D, true, &cfg);
+        let restarted = match engine.tick_hover(0.05).unwrap() {
+            EngineEffect::MovePointerRelative { dx, .. } => dx,
+            _ => panic!("expected move"),
+        };
+        assert!((restarted - first).abs() < 1e-4);
     }
 
     #[test]

@@ -44,10 +44,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
     SetWindowsHookExW, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu,
     TranslateMessage, ULW_ALPHA, UnhookWindowsHookEx, UpdateLayeredWindow, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WH_MOUSE_LL, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 use crate::core::config::Config;
@@ -65,7 +66,9 @@ use crate::platform::{
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
 use crate::render::overlay::{OverlayRenderParams, render_overlay};
-use crate::ui::settings::{SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState};
+use crate::ui::settings::{
+    SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
+};
 use crate::ui::theme;
 
 const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -215,7 +218,7 @@ impl WindowsBackend {
             w,
             h,
             self.last_scale,
-            config.opacity,
+            config,
             1.0,
         ));
         self.overlay_bgra = Some(buf.to_bgra_premul());
@@ -277,12 +280,7 @@ impl PlatformBackend for WindowsBackend {
         let w = display.width.round().max(1.0) as u32;
         let h = display.height.round().max(1.0) as u32;
         let buf = render_overlay(OverlayRenderParams::from_session(
-            &session,
-            w,
-            h,
-            scale,
-            config.opacity,
-            1.0,
+            &session, w, h, scale, config, 1.0,
         ));
         self.overlay_bgra = Some(buf.to_bgra_premul());
         self.overlay_size = (w as i32, h as i32);
@@ -553,6 +551,7 @@ impl WinRuntime {
         let ppp = dpi as f32 / 96.0;
         let events = std::mem::take(&mut self.egui_events);
         let raw_input = egui::RawInput {
+            time: Some(self.started_at.elapsed().as_secs_f64()),
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(SETTINGS_WIDTH_PTS, SETTINGS_HEIGHT_PTS),
@@ -852,13 +851,39 @@ unsafe extern "system" fn settings_wnd_proc(
             WIN_RUNTIME.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut()
                     && let Some(rt) = guard.as_mut()
-                    && rt.settings_state.is_capturing()
                 {
-                    let acts = rt.settings_state.handle_captured_key(key, &mut rt.config);
-                    rt.process_settings_actions(acts);
-                    rt.repaint_settings();
+                    if rt.settings_state.is_capturing() {
+                        let acts = rt.settings_state.handle_captured_key(key, &mut rt.config);
+                        rt.process_settings_actions(acts);
+                        rt.repaint_settings();
+                    } else if let Some(ekey) = logical_to_egui_key(key) {
+                        rt.egui_events.push(egui::Event::Key {
+                            key: ekey,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                        rt.repaint_settings();
+                    }
                 }
             });
+            return 0;
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam as u32)
+                && !ch.is_control()
+            {
+                WIN_RUNTIME.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut()
+                        && let Some(rt) = guard.as_mut()
+                        && !rt.settings_state.is_capturing()
+                    {
+                        rt.egui_events.push(egui::Event::Text(ch.to_string()));
+                        rt.repaint_settings();
+                    }
+                });
+            }
             return 0;
         }
         WM_TRAY_CALLBACK => {

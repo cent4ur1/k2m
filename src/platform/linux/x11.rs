@@ -38,7 +38,9 @@ use crate::platform::{
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
 use crate::render::overlay::{OverlayRenderParams, render_overlay};
-use crate::ui::settings::{SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState};
+use crate::ui::settings::{
+    SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
+};
 use crate::ui::theme;
 
 const X11_MOTION_NOTIFY: u8 = 6;
@@ -171,7 +173,7 @@ impl X11Backend {
             w,
             h,
             1.0,
-            config.opacity,
+            config,
             fade_factor,
         ));
         put_rgba_image(
@@ -608,20 +610,36 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
                         need_settings_paint = true;
                     }
                 }
-                Event::KeyPress(e) if e.event == settings_win && settings_state.is_capturing() => {
+                Event::KeyPress(e) if e.event == settings_win => {
                     let key = x11_keycode_to_logical(u32::from(e.detail));
-                    let acts = settings_state.handle_captured_key(key, &mut config);
-                    handle_x11_settings_actions(
-                        acts,
-                        &mut backend,
-                        &mut config,
-                        &mut engine,
-                        &mut capabilities,
-                        &logger,
-                        settings_win,
-                        &mut settings_visible,
-                        &mut need_settings_paint,
-                    );
+                    if settings_state.is_capturing() {
+                        let acts = settings_state.handle_captured_key(key, &mut config);
+                        handle_x11_settings_actions(
+                            acts,
+                            &mut backend,
+                            &mut config,
+                            &mut engine,
+                            &mut capabilities,
+                            &logger,
+                            settings_win,
+                            &mut settings_visible,
+                            &mut need_settings_paint,
+                        );
+                    } else {
+                        if let Some(ekey) = logical_to_egui_key(key) {
+                            egui_events.push(egui::Event::Key {
+                                key: ekey,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::NONE,
+                            });
+                        }
+                        if let Some(txt) = logical_key_text(key) {
+                            egui_events.push(egui::Event::Text(txt.to_string()));
+                        }
+                        need_settings_paint = true;
+                    }
                 }
                 Event::XinputRawKeyPress(e) => {
                     let code = e.detail;
@@ -672,6 +690,7 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
         if settings_visible && need_settings_paint {
             need_settings_paint = false;
             let raw = egui::RawInput {
+                time: Some(started_at.elapsed().as_secs_f64()),
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(SETTINGS_WIDTH_PTS, SETTINGS_HEIGHT_PTS),
@@ -861,4 +880,27 @@ fn put_rgba_image(conn: &RustConnection, win: u32, gc: u32, depth: u8, buf: &Rgb
 #[allow(dead_code)]
 fn _unused_x11_types() {
     let _ = (AtomEnum::STRING, ChangeWindowAttributesAux::new());
+}
+
+fn logical_key_text(key: crate::core::keys::LogicalKey) -> Option<&'static str> {
+    use crate::core::keys::LogicalKey;
+    match key {
+        LogicalKey::Digit0 => Some("0"),
+        LogicalKey::Digit1 => Some("1"),
+        LogicalKey::Digit2 => Some("2"),
+        LogicalKey::Digit3 => Some("3"),
+        LogicalKey::Digit4 => Some("4"),
+        LogicalKey::Digit5 => Some("5"),
+        LogicalKey::Digit6 => Some("6"),
+        LogicalKey::Digit7 => Some("7"),
+        LogicalKey::Digit8 => Some("8"),
+        LogicalKey::Digit9 => Some("9"),
+        LogicalKey::A => Some("A"),
+        LogicalKey::B => Some("B"),
+        LogicalKey::C => Some("C"),
+        LogicalKey::D => Some("D"),
+        LogicalKey::E => Some("E"),
+        LogicalKey::F => Some("F"),
+        _ => None,
+    }
 }

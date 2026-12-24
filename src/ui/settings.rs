@@ -1,18 +1,22 @@
 //! Square-cornered 5-tab Settings window UI (General, Appearance, Actions, Permissions, About).
 
+use egui::epaint::{Mesh, Vertex};
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 
-use crate::core::config::{ClickMode, Config, HoverKeyColumn, MAX_HOVER_SPEED, MIN_HOVER_SPEED};
+use crate::core::config::{
+    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_SPEED, MIN_HOVER_ACCEL,
+    MIN_HOVER_SPEED,
+};
 use crate::core::grid::{
-    COLUMN_COUNT, COLUMN_LABELS, MAX_OPACITY, MIN_OPACITY, column_tint_rgb, overlay_alphas,
+    COLUMN_COUNT, COLUMN_LABELS, MAX_OPACITY, MIN_OPACITY, Rgb, overlay_alphas, resolve_column_tint,
 };
 use crate::core::keys::{HoverDirection, LogicalKey, ModifierFamily, ModifierKey, OsKind};
 use crate::core::logging::build_bug_report_url;
 use crate::platform::{CapabilityReport, PermissionState};
 use crate::ui::theme;
 
-pub const SETTINGS_WIDTH_PTS: f32 = 800.0;
-pub const SETTINGS_HEIGHT_PTS: f32 = 660.0;
+pub const SETTINGS_WIDTH_PTS: f32 = 820.0;
+pub const SETTINGS_HEIGHT_PTS: f32 = 720.0;
 pub const TITLEBAR_HEIGHT_PTS: f32 = 38.0;
 
 /// The five Settings navigation sections.
@@ -74,6 +78,16 @@ pub struct SettingsState {
     pub status_notice: Option<String>,
     pub os_kind: OsKind,
     pub app_icon_texture: Option<egui::TextureHandle>,
+    /// Selected color slot index (`0..5`, displayed as `1..5`).
+    pub selected_color_slot: usize,
+    /// Preserved HSV state for the selected slot so dragging Hue/S/V stays smooth at extremes.
+    picker_hsv: (f32, f32, f32),
+    picker_synced_rgb: Option<Rgb>,
+    /// Active inline hex editor when the user double-clicks slot `1..5`.
+    hex_edit_slot: Option<usize>,
+    hex_edit_buf: String,
+    hex_edit_needs_focus: bool,
+    hex_edit_error: Option<String>,
     theme_applied: bool,
 }
 
@@ -92,6 +106,13 @@ impl SettingsState {
             status_notice: None,
             os_kind,
             app_icon_texture: None,
+            selected_color_slot: 0,
+            picker_hsv: (22.0, 0.70, 0.88),
+            picker_synced_rgb: None,
+            hex_edit_slot: None,
+            hex_edit_buf: String::new(),
+            hex_edit_needs_focus: false,
+            hex_edit_error: None,
             theme_applied: false,
         }
     }
@@ -142,7 +163,20 @@ impl SettingsState {
         }
     }
 
-    /// Draws the complete square-cornered Settings window and returns any triggered host actions.
+    fn sync_picker_from_slot(&mut self, rgb: Rgb) {
+        if self.picker_synced_rgb != Some(rgb) {
+            let (h, s, v) = rgb.to_hsv();
+            let keep_h = if s <= 1e-4 || v <= 1e-4 {
+                self.picker_hsv.0
+            } else {
+                h
+            };
+            self.picker_hsv = (keep_h, s, v);
+            self.picker_synced_rgb = Some(rgb);
+        }
+    }
+
+    /// Draws the complete Settings window and returns any triggered host actions.
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
@@ -156,8 +190,9 @@ impl SettingsState {
         }
 
         let mut actions = Vec::new();
+        let has_native_macos_chrome = self.os_kind == OsKind::MacOs;
 
-        // Top square-cornered titlebar with drag handle and hide-to-tray close button.
+        // Top titlebar with drag handle (on macOS, leaves room on the left for native traffic lights).
         egui::TopBottomPanel::top("k2m_titlebar")
             .exact_height(TITLEBAR_HEIGHT_PTS)
             .frame(
@@ -168,6 +203,9 @@ impl SettingsState {
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    if has_native_macos_chrome {
+                        ui.add_space(68.0);
+                    }
                     if let Some(tex) = &self.app_icon_texture {
                         ui.image((tex.id(), Vec2::splat(20.0)));
                     }
@@ -189,34 +227,36 @@ impl SettingsState {
                         badge(ui, "Hover Active", theme::ACCENT);
                     }
 
-                    // Middle drag area.
-                    let close_width = 34.0;
+                    let close_width = if has_native_macos_chrome { 4.0 } else { 34.0 };
                     let drag_w = (ui.available_width() - close_width).max(16.0);
-                    let (drag_rect, drag_resp) = ui.allocate_exact_size(
+                    let (_drag_rect, drag_resp) = ui.allocate_exact_size(
                         Vec2::new(drag_w, TITLEBAR_HEIGHT_PTS - 4.0),
                         egui::Sense::click_and_drag(),
                     );
                     if drag_resp.drag_started() {
                         actions.push(SettingsAction::StartWindowDrag);
                     }
-                    let _ = drag_rect;
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close_btn = egui::Button::new(
-                            RichText::new("×").size(16.0).color(theme::TEXT_PRIMARY),
-                        )
-                        .fill(theme::BG_TITLEBAR)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::ZERO)
-                        .min_size(Vec2::new(28.0, 24.0));
-                        if ui
-                            .add(close_btn)
-                            .on_hover_text("Hide to menu bar / system tray (hotkeys stay active)")
-                            .clicked()
-                        {
-                            actions.push(SettingsAction::CloseToTray);
-                        }
-                    });
+                    if !has_native_macos_chrome {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let close_btn = egui::Button::new(
+                                RichText::new("×").size(16.0).color(theme::TEXT_PRIMARY),
+                            )
+                            .fill(theme::BG_TITLEBAR)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::ZERO)
+                            .min_size(Vec2::new(28.0, 24.0));
+                            if ui
+                                .add(close_btn)
+                                .on_hover_text(
+                                    "Hide to menu bar / system tray (hotkeys stay active)",
+                                )
+                                .clicked()
+                            {
+                                actions.push(SettingsAction::CloseToTray);
+                            }
+                        });
+                    }
                 });
             });
 
@@ -259,6 +299,8 @@ impl SettingsState {
                                 self.capture_target = None;
                                 actions.push(SettingsAction::CaptureModeChanged(false));
                             }
+                            self.hex_edit_slot = None;
+                            self.hex_edit_error = None;
                             self.active_tab = tab;
                             self.conflict_error = None;
                         }
@@ -382,9 +424,10 @@ impl SettingsState {
         section_header(
             ui,
             "Appearance",
-            "Adjust overlay opacity and fade-in animation. Corners are always square with no sidebar.",
+            "Clear overlay by default. Adjust opacity (10% to 100%), optional 5-color hues, and fade-in.",
         );
 
+        // 1. Opacity card with 10%, 50%, 100% presets + live preview.
         card(ui, |ui| {
             let pct = (config.opacity * 100.0).round() as u32;
             ui.horizontal(|ui| {
@@ -415,57 +458,363 @@ impl SettingsState {
                         .color(theme::TEXT_MUTED),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new("96%").small().color(theme::TEXT_MUTED));
+                    ui.label(RichText::new("100%").small().color(theme::TEXT_MUTED));
                 });
             });
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                for (label, value) in [("10%", 0.10f32), ("55%", 0.55f32), ("96%", 0.96f32)] {
-                    if ui.button(label).clicked() {
+                for (label, value) in [("10%", 0.10f32), ("50%", 0.50f32), ("100%", 1.00f32)] {
+                    let active = (config.opacity - value).abs() < 0.005;
+                    let fill = if active {
+                        theme::ACCENT_FILL
+                    } else {
+                        theme::BG_INPUT
+                    };
+                    let stroke = if active {
+                        Stroke::new(1.0_f32, theme::ACCENT)
+                    } else {
+                        Stroke::new(1.0_f32, theme::BORDER_SUBTLE)
+                    };
+                    let btn = egui::Button::new(label)
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::ZERO)
+                        .min_size(Vec2::new(56.0, 24.0));
+                    if ui.add(btn).clicked() {
                         config.opacity = value;
                         actions.push(SettingsAction::ConfigChanged);
                     }
                 }
             });
 
-            ui.add_space(10.0);
+            ui.add_space(8.0);
+            let preview_caption = if config.column_tints_enabled {
+                if config.column_colors_mirrored {
+                    "Live overlay preview (5 custom colors, mirrored)"
+                } else {
+                    "Live overlay preview (5 custom colors, left to right)"
+                }
+            } else {
+                "Live overlay preview (Clear — no column tint)"
+            };
             ui.label(
-                RichText::new("Live tint & opacity preview")
+                RichText::new(preview_caption)
                     .small()
                     .color(theme::TEXT_SECONDARY),
             );
-            draw_opacity_preview(ui, config.opacity);
+            draw_opacity_preview(ui, config);
         });
 
         ui.add_space(10.0);
 
+        // 2. Column Colors card: Clear by default + 5 vertical slots (1..5) on left,
+        //    square color picker + RGB 0..255 controls on right.
         card(ui, |ui| {
-            ui.label(RichText::new("Animation").strong());
-            ui.add_space(4.0);
-            if ui
-                .checkbox(
-                    &mut config.fade_in_enabled,
-                    "Fade-in animation when opening overlay",
-                )
-                .changed()
-            {
-                actions.push(SettingsAction::ConfigChanged);
-            }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Column Colors").strong());
+                ui.add_space(8.0);
+                if ui
+                    .checkbox(&mut config.column_tints_enabled, "Enable column hues")
+                    .changed()
+                {
+                    actions.push(SettingsAction::ConfigChanged);
+                }
+                if config.column_tints_enabled
+                    && ui
+                        .checkbox(&mut config.column_colors_mirrored, "Mirror edges to center")
+                        .changed()
+                {
+                    actions.push(SettingsAction::ConfigChanged);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .button("Reset to clear")
+                        .on_hover_text("Turn off column hues so the overlay is clear")
+                        .clicked()
+                    {
+                        config.column_tints_enabled = false;
+                        self.hex_edit_slot = None;
+                        self.hex_edit_error = None;
+                        actions.push(SettingsAction::ConfigChanged);
+                    }
+                });
+            });
+
             ui.label(
-                RichText::new(format!(
-                    "Smoothly fades the overlay from 0% to target opacity over {} ms.",
-                    config.fade_in_duration_ms
-                ))
+                RichText::new(
+                    "Click a color slot (1-5) on the left and pick its hue on the right, \
+                     or double-click a slot to type a hex code (#RRGGBB).",
+                )
                 .small()
                 .color(theme::TEXT_SECONDARY),
             );
-            ui.add_space(6.0);
-            if ui.button("Preview overlay with fade-in").clicked() {
-                actions.push(SettingsAction::PreviewOverlay {
-                    animate_fade: config.fade_in_enabled,
-                });
+
+            if let Some(err) = &self.hex_edit_error {
+                ui.add_space(4.0);
+                banner(ui, err, theme::STATUS_ERR);
             }
+
+            ui.add_space(8.0);
+
+            self.selected_color_slot = self.selected_color_slot.min(4);
+            let current_rgb = config.column_colors[self.selected_color_slot];
+            self.sync_picker_from_slot(current_rgb);
+
+            ui.horizontal_top(|ui| {
+                // LEFT SIDE: 5 color slots stacked vertically (1, 2, 3, 4, 5).
+                ui.vertical(|ui| {
+                    ui.set_width(168.0);
+                    for idx in 0..5 {
+                        let slot_rgb = config.column_colors[idx];
+                        let selected = self.selected_color_slot == idx;
+                        let editing_this = self.hex_edit_slot == Some(idx);
+
+                        let bg = Color32::from_rgb(slot_rgb.r, slot_rgb.g, slot_rgb.b);
+                        let fg = if slot_rgb.prefers_dark_text() {
+                            Color32::from_rgb(16, 18, 22)
+                        } else {
+                            Color32::from_rgb(248, 250, 252)
+                        };
+                        let border = if selected {
+                            Stroke::new(2.0_f32, Color32::WHITE)
+                        } else {
+                            Stroke::new(1.0_f32, theme::BORDER_STRONG)
+                        };
+
+                        if editing_this {
+                            let frame_resp = Frame::new()
+                                .fill(theme::BG_INPUT)
+                                .stroke(Stroke::new(2.0_f32, theme::ACCENT))
+                                .corner_radius(CornerRadius::ZERO)
+                                .inner_margin(Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.set_min_size(Vec2::new(150.0, 26.0));
+                                    ui.horizontal_centered(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{}", idx + 1))
+                                                .strong()
+                                                .color(theme::ACCENT),
+                                        );
+                                        let te = egui::TextEdit::singleline(&mut self.hex_edit_buf)
+                                            .desired_width(114.0)
+                                            .hint_text("#RRGGBB")
+                                            .frame(false);
+                                        let resp = ui.add(te);
+                                        if self.hex_edit_needs_focus {
+                                            resp.request_focus();
+                                            self.hex_edit_needs_focus = false;
+                                        }
+                                        let enter_pressed =
+                                            ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                        let esc_pressed =
+                                            ui.input(|i| i.key_pressed(egui::Key::Escape));
+                                        if esc_pressed {
+                                            self.hex_edit_slot = None;
+                                            self.hex_edit_error = None;
+                                        } else if enter_pressed || resp.lost_focus() {
+                                            if let Some(parsed) = Rgb::from_hex(&self.hex_edit_buf) {
+                                                config.column_colors[idx] = parsed;
+                                                config.column_tints_enabled = true;
+                                                self.picker_synced_rgb = None;
+                                                self.sync_picker_from_slot(parsed);
+                                                self.hex_edit_error = None;
+                                                actions.push(SettingsAction::ConfigChanged);
+                                            } else {
+                                                self.hex_edit_error = Some(
+                                                    "Invalid hex code. Use #RRGGBB or #RGB (e.g. #E07E44)."
+                                                        .to_string(),
+                                                );
+                                            }
+                                            self.hex_edit_slot = None;
+                                        }
+                                    });
+                                });
+                            let _ = frame_resp;
+                        } else {
+                            let (rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(166.0, 29.0),
+                                egui::Sense::click(),
+                            );
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, CornerRadius::ZERO, bg);
+                            painter.rect_stroke(
+                                rect,
+                                CornerRadius::ZERO,
+                                border,
+                                egui::StrokeKind::Inside,
+                            );
+
+                            // Slot number on the left, hex code cleanly on the right.
+                            painter.text(
+                                egui::pos2(rect.min.x + 12.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                format!("{}", idx + 1),
+                                egui::FontId::proportional(14.0),
+                                fg,
+                            );
+                            painter.text(
+                                egui::pos2(rect.max.x - 10.0, rect.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                slot_rgb.to_hex(),
+                                egui::FontId::monospace(11.5),
+                                fg,
+                            );
+
+                            if resp.double_clicked() {
+                                self.selected_color_slot = idx;
+                                self.sync_picker_from_slot(slot_rgb);
+                                self.hex_edit_slot = Some(idx);
+                                self.hex_edit_buf = slot_rgb.to_hex();
+                                self.hex_edit_needs_focus = true;
+                                self.hex_edit_error = None;
+                            } else if resp.clicked() {
+                                self.selected_color_slot = idx;
+                                self.hex_edit_slot = None;
+                                self.hex_edit_error = None;
+                                self.sync_picker_from_slot(slot_rgb);
+                            }
+                        }
+
+                        if idx < 4 {
+                            ui.add_space(4.0);
+                        }
+                    }
+                });
+
+                ui.add_space(16.0);
+
+                // RIGHT SIDE: Square HSV color picker + vertical Hue bar + RGB (0..255) controls.
+                ui.vertical(|ui| {
+                    let slot_idx = self.selected_color_slot;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Color {} Picker", slot_idx + 1))
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            RichText::new(config.column_colors[slot_idx].to_hex())
+                                .monospace()
+                                .small()
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    ui.add_space(4.0);
+
+                    let mut color_changed = false;
+
+                    ui.horizontal_top(|ui| {
+                        // Exact 1:1 square Saturation/Value canvas (142x142, 0px corners).
+                        let (mut h, mut s, mut v) = self.picker_hsv;
+                        if draw_square_sv_picker(ui, 142.0, h, &mut s, &mut v) {
+                            self.picker_hsv = (h, s, v);
+                            let rgb = Rgb::from_hsv(h, s, v);
+                            config.column_colors[slot_idx] = rgb;
+                            self.picker_synced_rgb = Some(rgb);
+                            color_changed = true;
+                        }
+
+                        ui.add_space(6.0);
+
+                        // Vertical Hue spectrum bar (18x142, 0px corners).
+                        if draw_hue_bar(ui, 18.0, 142.0, &mut h) {
+                            self.picker_hsv = (h, s, v);
+                            let rgb = Rgb::from_hsv(h, s, v);
+                            config.column_colors[slot_idx] = rgb;
+                            self.picker_synced_rgb = Some(rgb);
+                            color_changed = true;
+                        }
+
+                        ui.add_space(12.0);
+
+                        // Exact RGB 0..255 sliders + editable integer fields.
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("RGB (0 - 255)")
+                                    .small()
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                            ui.add_space(6.0);
+
+                            let mut r = config.column_colors[slot_idx].r;
+                            let mut g = config.column_colors[slot_idx].g;
+                            let mut b = config.column_colors[slot_idx].b;
+                            let mut rgb_edited = false;
+
+                            rgb_edited |= rgb_channel_row(
+                                ui,
+                                "R",
+                                &mut r,
+                                Color32::from_rgb(235, 92, 92),
+                            );
+                            ui.add_space(6.0);
+                            rgb_edited |= rgb_channel_row(
+                                ui,
+                                "G",
+                                &mut g,
+                                Color32::from_rgb(92, 210, 126),
+                            );
+                            ui.add_space(6.0);
+                            rgb_edited |= rgb_channel_row(
+                                ui,
+                                "B",
+                                &mut b,
+                                Color32::from_rgb(96, 156, 240),
+                            );
+
+                            if rgb_edited {
+                                let new_rgb = Rgb::new(r, g, b);
+                                config.column_colors[slot_idx] = new_rgb;
+                                self.picker_synced_rgb = None;
+                                self.sync_picker_from_slot(new_rgb);
+                                color_changed = true;
+                            }
+                        });
+                    });
+
+                    if color_changed {
+                        config.column_tints_enabled = true;
+                        self.hex_edit_error = None;
+                        actions.push(SettingsAction::ConfigChanged);
+                    }
+                });
+            });
+        });
+
+        ui.add_space(10.0);
+
+        // 3. Fade-in animation card.
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Animation").strong());
+                    if ui
+                        .checkbox(
+                            &mut config.fade_in_enabled,
+                            "Fade-in animation when opening overlay",
+                        )
+                        .changed()
+                    {
+                        actions.push(SettingsAction::ConfigChanged);
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "Smoothly fades the overlay from 0% to target opacity over {} ms.",
+                            config.fade_in_duration_ms
+                        ))
+                        .small()
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Preview overlay").clicked() {
+                        actions.push(SettingsAction::PreviewOverlay {
+                            animate_fade: config.fade_in_enabled,
+                        });
+                    }
+                });
+            });
         });
     }
 
@@ -617,7 +966,7 @@ impl SettingsState {
 
         ui.add_space(10.0);
 
-        // Hover mode card with two side-by-side movement key columns (WASD + Arrows).
+        // Hover mode card with pointer speed, mouse acceleration, and dual-column movement keys.
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Hover Mode").strong());
@@ -665,24 +1014,55 @@ impl SettingsState {
             });
 
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Pointer speed:");
-                ui.spacing_mut().slider_width = 210.0;
-                let slider = egui::Slider::new(
-                    &mut config.hover_speed_px_per_sec,
-                    MIN_HOVER_SPEED..=MAX_HOVER_SPEED,
-                )
-                .suffix(" px/s")
-                .step_by(25.0);
-                if ui.add(slider).changed() {
-                    config.sanitize();
-                    actions.push(SettingsAction::ConfigChanged);
-                }
-            });
+            egui::Grid::new("hover_motion_sliders")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Pointer speed:");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().slider_width = 220.0;
+                        let slider = egui::Slider::new(
+                            &mut config.hover_speed_px_per_sec,
+                            MIN_HOVER_SPEED..=MAX_HOVER_SPEED,
+                        )
+                        .suffix(" px/s")
+                        .step_by(25.0);
+                        if ui.add(slider).changed() {
+                            config.sanitize();
+                            actions.push(SettingsAction::ConfigChanged);
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label("Mouse acceleration:");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().slider_width = 220.0;
+                        let slider = egui::Slider::new(
+                            &mut config.hover_acceleration,
+                            MIN_HOVER_ACCEL..=MAX_HOVER_ACCEL,
+                        )
+                        .step_by(0.5)
+                        .fixed_decimals(1);
+                        if ui.add(slider).changed() {
+                            config.sanitize();
+                            actions.push(SettingsAction::ConfigChanged);
+                        }
+                        let hint = if config.hover_acceleration <= 0.05 {
+                            "Off (constant)"
+                        } else if config.hover_acceleration < 3.5 {
+                            "Low"
+                        } else if config.hover_acceleration < 7.0 {
+                            "Medium"
+                        } else {
+                            "High"
+                        };
+                        ui.label(RichText::new(hint).small().color(theme::TEXT_MUTED));
+                    });
+                    ui.end_row();
+                });
 
             ui.add_space(10.0);
 
-            // Side-by-side two-column movement key bindings (WASD & Arrows).
             ui.columns(2, |cols| {
                 render_hover_column(
                     &mut cols[0],
@@ -863,6 +1243,168 @@ impl SettingsState {
     }
 }
 
+/// Square 1:1 Saturation/Value color picker (0px square corners).
+/// Returns true if `(sat, val)` changed via click or drag.
+fn draw_square_sv_picker(
+    ui: &mut Ui,
+    size: f32,
+    hue_deg: f32,
+    sat: &mut f32,
+    val: &mut f32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+
+    // Subdivided bilinear HSV grid for accurate smooth saturation/value gradients.
+    let steps = 16usize;
+    let mut mesh = Mesh::default();
+    for iy in 0..=steps {
+        let v = 1.0 - (iy as f32 / steps as f32);
+        let y = rect.min.y + (iy as f32 / steps as f32) * rect.height();
+        for ix in 0..=steps {
+            let s = ix as f32 / steps as f32;
+            let x = rect.min.x + s * rect.width();
+            let rgb = Rgb::from_hsv(hue_deg, s, v);
+            mesh.vertices.push(Vertex {
+                pos: egui::pos2(x, y),
+                uv: egui::epaint::WHITE_UV,
+                color: Color32::from_rgb(rgb.r, rgb.g, rgb.b),
+            });
+        }
+    }
+    let stride = steps + 1;
+    for iy in 0..steps {
+        for ix in 0..steps {
+            let i00 = (iy * stride + ix) as u32;
+            let i10 = i00 + 1;
+            let i01 = i00 + stride as u32;
+            let i11 = i01 + 1;
+            mesh.indices
+                .extend_from_slice(&[i00, i10, i11, i00, i11, i01]);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0_f32, theme::BORDER_STRONG),
+        egui::StrokeKind::Inside,
+    );
+
+    // Crisp square reticle at the current (S, V).
+    let cx = rect.min.x + sat.clamp(0.0, 1.0) * rect.width();
+    let cy = rect.min.y + (1.0 - val.clamp(0.0, 1.0)) * rect.height();
+    let outer = egui::Rect::from_center_size(egui::pos2(cx, cy), Vec2::splat(10.0));
+    let inner = egui::Rect::from_center_size(egui::pos2(cx, cy), Vec2::splat(8.0));
+    painter.rect_stroke(
+        outer,
+        CornerRadius::ZERO,
+        Stroke::new(1.5_f32, Color32::BLACK),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        inner,
+        CornerRadius::ZERO,
+        Stroke::new(1.5_f32, Color32::WHITE),
+        egui::StrokeKind::Inside,
+    );
+
+    if (resp.clicked() || resp.dragged())
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let ns = ((pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+        let nv = (1.0 - (pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0);
+        if (ns - *sat).abs() > 1e-4 || (nv - *val).abs() > 1e-4 {
+            *sat = ns;
+            *val = nv;
+            return true;
+        }
+    }
+    false
+}
+
+/// Vertical full-spectrum Hue bar (0..360 deg, 0px square corners).
+fn draw_hue_bar(ui: &mut Ui, width: f32, height: f32, hue_deg: &mut f32) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+
+    let stops = 6usize;
+    let mut mesh = Mesh::default();
+    for i in 0..=stops {
+        let t = i as f32 / stops as f32;
+        let y = rect.min.y + t * rect.height();
+        let rgb = Rgb::from_hsv(t * 360.0, 1.0, 1.0);
+        let col = Color32::from_rgb(rgb.r, rgb.g, rgb.b);
+        mesh.vertices.push(Vertex {
+            pos: egui::pos2(rect.min.x, y),
+            uv: egui::epaint::WHITE_UV,
+            color: col,
+        });
+        mesh.vertices.push(Vertex {
+            pos: egui::pos2(rect.max.x, y),
+            uv: egui::epaint::WHITE_UV,
+            color: col,
+        });
+    }
+    for i in 0..stops {
+        let b = (i * 2) as u32;
+        mesh.indices
+            .extend_from_slice(&[b, b + 1, b + 3, b, b + 3, b + 2]);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0_f32, theme::BORDER_STRONG),
+        egui::StrokeKind::Inside,
+    );
+
+    let hy = rect.min.y + (hue_deg.rem_euclid(360.0) / 360.0) * rect.height();
+    let marker = egui::Rect::from_min_max(
+        egui::pos2(rect.min.x, (hy - 2.5).max(rect.min.y)),
+        egui::pos2(rect.max.x, (hy + 2.5).min(rect.max.y)),
+    );
+    painter.rect_stroke(
+        marker,
+        CornerRadius::ZERO,
+        Stroke::new(1.5_f32, Color32::WHITE),
+        egui::StrokeKind::Inside,
+    );
+
+    if (resp.clicked() || resp.dragged())
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let nh = (((pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0) * 359.9).clamp(0.0, 359.9);
+        if (nh - *hue_deg).abs() > 1e-3 {
+            *hue_deg = nh;
+            return true;
+        }
+    }
+    false
+}
+
+/// One RGB channel control row (label, slider 0..=255, and editable numeric 0..=255 input).
+fn rgb_channel_row(ui: &mut Ui, label: &str, value: &mut u8, accent: Color32) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [16.0, 22.0],
+            egui::Label::new(RichText::new(label).strong().color(accent)),
+        );
+        ui.spacing_mut().slider_width = 112.0;
+        let slider = egui::Slider::new(value, 0..=255).show_value(false);
+        if ui.add(slider).changed() {
+            changed = true;
+        }
+        let dv = egui::DragValue::new(value).range(0..=255).speed(1.0);
+        if ui.add_sized([44.0, 22.0], dv).changed() {
+            changed = true;
+        }
+    });
+    changed
+}
+
 fn render_hover_column(
     ui: &mut Ui,
     heading: &str,
@@ -914,12 +1456,11 @@ fn render_hover_column(
     }
 }
 
-fn draw_opacity_preview(ui: &mut Ui, opacity: f32) {
-    let desired = Vec2::new(ui.available_width(), 92.0);
+fn draw_opacity_preview(ui: &mut Ui, config: &Config) {
+    let desired = Vec2::new(ui.available_width(), 64.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
 
-    // Checkerboard / sample desktop backdrop so 10% transparency is unmistakably visible.
     let tile = 12.0;
     let cols = (rect.width() / tile).ceil() as i32;
     let rows = (rect.height() / tile).ceil() as i32;
@@ -940,21 +1481,28 @@ fn draw_opacity_preview(ui: &mut Ui, opacity: f32) {
         }
     }
 
-    // 10 mirrored tinted columns with thin white lines & sample labels at live opacity.
-    let alphas = overlay_alphas(opacity, 1.0);
+    let alphas = overlay_alphas(config.opacity, 1.0);
     let col_w = rect.width() / COLUMN_COUNT as f32;
     let row_count_preview = 3;
     let row_h = rect.height() / row_count_preview as f32;
     let sample_rows = ["Q", "A", "Z"];
 
     for (col, col_label) in COLUMN_LABELS.iter().enumerate() {
-        let tint = column_tint_rgb(col);
-        let a = (alphas.column_tint * 255.0).round() as u8;
-        let fill = Color32::from_rgba_unmultiplied(tint.r, tint.g, tint.b, a);
         let x0 = rect.min.x + col as f32 * col_w;
-        let col_rect =
-            egui::Rect::from_min_size(egui::pos2(x0, rect.min.y), Vec2::new(col_w, rect.height()));
-        painter.rect_filled(col_rect, CornerRadius::ZERO, fill);
+        if let Some(tint) = resolve_column_tint(
+            col,
+            config.column_tints_enabled,
+            &config.column_colors,
+            config.column_colors_mirrored,
+        ) {
+            let a = (alphas.column_tint * 255.0).round() as u8;
+            let fill = Color32::from_rgba_unmultiplied(tint.r, tint.g, tint.b, a);
+            let col_rect = egui::Rect::from_min_size(
+                egui::pos2(x0, rect.min.y),
+                Vec2::new(col_w, rect.height()),
+            );
+            painter.rect_filled(col_rect, CornerRadius::ZERO, fill);
+        }
 
         let label_a = (alphas.label * 255.0).round() as u8;
         let label_col = Color32::from_rgba_unmultiplied(255, 255, 255, label_a);
@@ -1020,7 +1568,7 @@ fn section_header(ui: &mut Ui, title: &str, subtitle: &str) {
             .color(theme::TEXT_PRIMARY),
     );
     ui.label(RichText::new(subtitle).small().color(theme::TEXT_SECONDARY));
-    ui.add_space(12.0);
+    ui.add_space(10.0);
 }
 
 fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
@@ -1028,7 +1576,7 @@ fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         .fill(theme::BG_CARD)
         .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
         .corner_radius(CornerRadius::ZERO)
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::same(11))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             content(ui);
@@ -1098,6 +1646,28 @@ fn key_help(ui: &mut Ui, key: &str, desc: &str) {
             ui.label(RichText::new(key).small().strong().color(theme::ACCENT));
         });
     ui.label(RichText::new(desc).small().color(theme::TEXT_SECONDARY));
+}
+
+/// Translates a `LogicalKey` into an `egui::Key` for inline text & number inputs.
+pub const fn logical_to_egui_key(key: LogicalKey) -> Option<egui::Key> {
+    match key {
+        LogicalKey::Backspace => Some(egui::Key::Backspace),
+        LogicalKey::Delete => Some(egui::Key::Delete),
+        LogicalKey::Enter => Some(egui::Key::Enter),
+        LogicalKey::Escape => Some(egui::Key::Escape),
+        LogicalKey::Tab => Some(egui::Key::Tab),
+        LogicalKey::ArrowLeft => Some(egui::Key::ArrowLeft),
+        LogicalKey::ArrowRight => Some(egui::Key::ArrowRight),
+        LogicalKey::ArrowUp => Some(egui::Key::ArrowUp),
+        LogicalKey::ArrowDown => Some(egui::Key::ArrowDown),
+        LogicalKey::Home => Some(egui::Key::Home),
+        LogicalKey::End => Some(egui::Key::End),
+        LogicalKey::A => Some(egui::Key::A),
+        LogicalKey::C => Some(egui::Key::C),
+        LogicalKey::V => Some(egui::Key::V),
+        LogicalKey::X => Some(egui::Key::X),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

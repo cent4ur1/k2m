@@ -41,7 +41,9 @@ use crate::platform::{
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
 use crate::render::overlay::{OverlayRenderParams, render_overlay};
-use crate::ui::settings::{SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState};
+use crate::ui::settings::{
+    SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
+};
 use crate::ui::theme;
 
 const BTN_LEFT: u32 = 0x110;
@@ -528,7 +530,7 @@ impl WaylandBackend {
             w.max(1),
             h.max(1),
             1.0,
-            config.opacity,
+            config,
             fade_factor,
         ));
         self.attach_shm_buffer(surface, &buf);
@@ -855,6 +857,7 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
         open_wayland_settings(&mut backend, &mut settings_visible, &logger);
     }
 
+    let started_at = Instant::now();
     let mut last_tick = Instant::now();
     let mut need_settings_paint = settings_visible;
 
@@ -931,7 +934,7 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
             }
         }
 
-        // Handle key capture inside Settings window.
+        // Handle key capture or text/number editing inside Settings window.
         let captured = std::mem::take(&mut backend.state.captured_keys);
         for key in captured {
             if settings_state.is_capturing() {
@@ -946,6 +949,23 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
                     &mut settings_visible,
                     &mut need_settings_paint,
                 );
+            } else {
+                if let Some(ekey) = logical_to_egui_key(key) {
+                    backend.state.egui_events.push(egui::Event::Key {
+                        key: ekey,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                if let Some(txt) = wayland_key_text(key) {
+                    backend
+                        .state
+                        .egui_events
+                        .push(egui::Event::Text(txt.to_string()));
+                }
+                need_settings_paint = true;
             }
         }
 
@@ -965,6 +985,7 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
         if settings_visible && backend.state.settings_configured && need_settings_paint {
             need_settings_paint = false;
             let raw = egui::RawInput {
+                time: Some(started_at.elapsed().as_secs_f64()),
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(SETTINGS_WIDTH_PTS, SETTINGS_HEIGHT_PTS),
@@ -1172,5 +1193,28 @@ fn apply_wayland_effects(
                 });
             }
         }
+    }
+}
+
+fn wayland_key_text(key: crate::core::keys::LogicalKey) -> Option<&'static str> {
+    use crate::core::keys::LogicalKey;
+    match key {
+        LogicalKey::Digit0 => Some("0"),
+        LogicalKey::Digit1 => Some("1"),
+        LogicalKey::Digit2 => Some("2"),
+        LogicalKey::Digit3 => Some("3"),
+        LogicalKey::Digit4 => Some("4"),
+        LogicalKey::Digit5 => Some("5"),
+        LogicalKey::Digit6 => Some("6"),
+        LogicalKey::Digit7 => Some("7"),
+        LogicalKey::Digit8 => Some("8"),
+        LogicalKey::Digit9 => Some("9"),
+        LogicalKey::A => Some("A"),
+        LogicalKey::B => Some("B"),
+        LogicalKey::C => Some("C"),
+        LogicalKey::D => Some("D"),
+        LogicalKey::E => Some("E"),
+        LogicalKey::F => Some("F"),
+        _ => None,
     }
 }

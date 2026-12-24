@@ -81,13 +81,8 @@ k2m/
 - **30 rows per column**:
   `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - Each cell displays its column key and row key in crisp thin white labels separated cleanly inside the cell, divided by thin white grid lines.
-- **Mirrored column tints** (outer edge to center):
-  - Col 0 (`A`) & Col 9 (`;`): orange
-  - Col 1 (`S`) & Col 8 (`L`): light orange
-  - Col 2 (`D`) & Col 7 (`K`): golden yellow
-  - Col 3 (`F`) & Col 6 (`J`): yellow-green
-  - Col 4 (`G`) & Col 5 (`H`): pale green
-- **Opacity slider**: 10% (`0.10`) to 96% (`0.96`), scaling the entire overlay including tints. At 10% the overlay is nearly transparent.
+- **Clear by default + custom 5-color palette**: The overlay renders clear by default (no rainbow hue). Users can optionally enable 5 customizable column colors (`1`–`5`, left-to-right or mirrored) edited via vertical color swatches (single-click to select, double-click for hex `#RRGGBB`) and a square HSV color picker with RGB `0..255` sliders/inputs.
+- **Opacity slider**: 10% (`0.10`) to 100% (`1.00`) with `10%`, `50%`, and `100%` presets, scaling the entire overlay including any enabled tints. At 10% the overlay is nearly transparent.
 - **Fade-in animation**: Optional, visibly animates opacity from 0 to target using an ease-out curve (~160 ms).
 
 ### 2. Input & Click Modes
@@ -111,7 +106,7 @@ k2m/
 
 ### 3. Hover Mode
 - Separate mode with its own solo-tap hotkey (default: **Left Option** / Left Alt). Tap to enter; tap again or press `Esc` to leave.
-- Holding a direction key moves the pointer smoothly; releasing stops movement immediately.
+- Holding a direction key moves the pointer smoothly (with configurable **Pointer speed** and **Mouse acceleration** sliders); releasing stops movement and resets acceleration immediately.
 - `G` performs a left-click; `H` performs a right-click (remaining in Hover mode).
 - Default movement keys: **both** `WASD` and Arrow keys, presented side-by-side in two columns in Settings, with full user customization for Up, Down, Left, and Right.
 - Conflict prevention: No overlap allowed between Grid and Hover hotkeys (including either side of a Quick modifier pair), or between Hover movement keys, `G`/`H`, `Esc`, and duplicate directions.
@@ -121,9 +116,9 @@ k2m/
 - Guides the user through OS-specific permissions (macOS Accessibility / Input Monitoring, Windows UIPI notes, Linux X11 / Wayland capabilities and permissions).
 - Closing Settings hides the window to the menu bar / system tray ("Open settings" and "Quit"); hotkeys continue working.
 - **Tiling WM / AeroSpace safety (macOS)**:
-  - App runs with `NSApplicationActivationPolicyAccessory`.
-  - Overlay is a borderless `NonactivatingPanel` (`canBecomeKey = false`, `canBecomeMain = false`, `ignoresMouseEvents = true`, `CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`) and never calls `activate`.
-  - Settings window is a borderless square-cornered `NSPanel` with `MoveToActiveSpace`, hidden via `orderOut` on close so neither the app nor overlay switches workspaces.
+  - Settings is a genuine `NSWindow` (`Titled | Closable | Miniaturizable | Resizable | FullSizeContentView`, `AXStandardWindow`) opened under `NSApplicationActivationPolicyRegular`, so AeroSpace keeps Settings pinned to its workspace and hides/tiles it properly when switching workspaces.
+  - Closing Settings calls `orderOut` and switches back to `NSApplicationActivationPolicyAccessory` (menu bar only; hotkeys keep working).
+  - Overlay is a borderless `NonactivatingPanel` (`canBecomeKey = false`, `canBecomeMain = false`, `ignoresMouseEvents = true`, `CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`) and never calls `activate`, so opening the overlay never switches workspaces.
 
 ### 5. Logging, Privacy & Issue Reporting
 - Local rotating log file (capped at <= 1 MB total across active + 1 rotated file).

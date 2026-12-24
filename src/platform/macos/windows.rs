@@ -1,25 +1,30 @@
-//! macOS AppKit windows: non-activating square-cornered overlay `NSPanel`,
-//! AeroSpace-safe square-cornered Settings `NSPanel`, and `NSStatusItem` menu bar tray.
+//! macOS AppKit windows:
+//! - Non-activating borderless `NSPanel` for the translucent click-through overlay (never switches workspaces).
+//! - Genuine macOS `NSWindow` (`AXStandardWindow`) for Settings so AeroSpace manages it properly on its workspace.
+//! - `NSStatusItem` menu bar tray ("Open settings" and "Quit").
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBitmapImageRep, NSColor, NSEvent, NSGraphicsContext,
-    NSImage, NSMenu, NSMenuItem, NSPanel, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
-    NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSBitmapImageRep, NSColor, NSEvent, NSEventModifierFlags,
+    NSGraphicsContext, NSImage, NSMenu, NSMenuItem, NSPanel, NSSquareStatusItemLength, NSStatusBar,
+    NSStatusItem, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate,
+    NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CFData, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage,
     CGImageAlphaInfo,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+};
 
 use crate::core::keys::LogicalKey;
 use crate::platform::macos::keymap::logical_key_from_keycode;
@@ -28,7 +33,7 @@ use crate::render::canvas::RgbaBuffer;
 /// Window level above the macOS menu bar, Dock, and fullscreen spaces (`NSScreenSaverWindowLevel`).
 const OVERLAY_WINDOW_LEVEL: isize = 1000;
 
-/// Events delivered from the Settings AppKit view back into the macOS runtime controller.
+/// Events delivered from the Settings AppKit view/window back into the macOS runtime controller.
 #[derive(Debug, Clone)]
 pub enum SettingsViewEvent {
     PointerMoved {
@@ -47,11 +52,15 @@ pub enum SettingsViewEvent {
     },
     KeyDown {
         key: LogicalKey,
+        text: Option<String>,
+        command: bool,
     },
+    WindowResized,
+    WindowCloseRequested,
     DragRequested,
 }
 
-type SettingsEventCallback = Rc<RefCell<Box<dyn FnMut(SettingsViewEvent)>>>;
+pub type SettingsEventCallback = Rc<RefCell<Box<dyn FnMut(SettingsViewEvent)>>>;
 
 // ---------------------------------------------------------------------------
 // Non-activating Overlay NSPanel (never takes focus, never switches workspaces)
@@ -111,55 +120,89 @@ impl OverlayPanel {
 }
 
 // ---------------------------------------------------------------------------
-// Square-cornered Borderless Settings NSPanel (MoveToActiveSpace, AeroSpace-safe)
+// Genuine macOS NSWindow for Settings (AXStandardWindow -> managed by AeroSpace)
 // ---------------------------------------------------------------------------
 
-define_class!(
-    #[unsafe(super(NSPanel))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "K2MSettingsPanel"]
-    pub struct SettingsPanel;
+pub struct SettingsDelegateIvars {
+    callback: SettingsEventCallback,
+}
 
-    impl SettingsPanel {
-        #[unsafe(method(canBecomeKeyWindow))]
-        fn can_become_key_window(&self) -> bool {
-            true
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "K2MSettingsWindowDelegate"]
+    #[ivars = SettingsDelegateIvars]
+    pub struct SettingsWindowDelegate;
+
+    unsafe impl NSObjectProtocol for SettingsWindowDelegate {}
+
+    unsafe impl NSWindowDelegate for SettingsWindowDelegate {
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _sender: &NSWindow) -> bool {
+            if let Ok(mut cb) = self.ivars().callback.try_borrow_mut() {
+                cb(SettingsViewEvent::WindowCloseRequested);
+            }
+            // Hide to menu bar instead of destroying the window.
+            false
         }
 
-        #[unsafe(method(canBecomeMainWindow))]
-        fn can_become_main_window(&self) -> bool {
-            true
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            if let Ok(mut cb) = self.ivars().callback.try_borrow_mut() {
+                cb(SettingsViewEvent::WindowResized);
+            }
         }
     }
 );
 
-impl SettingsPanel {
-    pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        // Borderless NSPanel guarantees crisp 0px square corners on macOS and stays
-        // floating / workspace-safe with tiling window managers like AeroSpace.
-        let style = NSWindowStyleMask::Borderless;
-        let alloc = mtm.alloc::<Self>();
-        // SAFETY: initWithContentRect:styleMask:backing:defer: is NSPanel's designated initializer.
-        let panel: Retained<Self> = unsafe {
-            msg_send![
-                alloc,
-                initWithContentRect: frame,
-                styleMask: style,
-                backing: NSBackingStoreType::Buffered,
-                defer: false
-            ]
-        };
-        panel.setOpaque(true);
-        panel.setHasShadow(true);
-        panel.setHidesOnDeactivate(false);
-        // SAFETY: Retaining ownership via Retained<Self> requires disabling auto-release on close.
-        unsafe {
-            panel.setReleasedWhenClosed(false);
-        }
-        panel.setAcceptsMouseMovedEvents(true);
-        panel.setCollectionBehavior(NSWindowCollectionBehavior::MoveToActiveSpace);
-        panel
+impl SettingsWindowDelegate {
+    pub fn new(mtm: MainThreadMarker, callback: SettingsEventCallback) -> Retained<Self> {
+        let this = mtm
+            .alloc::<Self>()
+            .set_ivars(SettingsDelegateIvars { callback });
+        // SAFETY: NSObject init.
+        unsafe { msg_send![super(this), init] }
     }
+}
+
+/// Creates a genuine `NSWindow` (`AXStandardWindow`) so AeroSpace keeps Settings pinned to the
+/// workspace where it was opened and tiles/hides it properly when switching workspaces.
+pub fn create_settings_window(
+    mtm: MainThreadMarker,
+    frame: NSRect,
+    delegate: &SettingsWindowDelegate,
+) -> Retained<NSWindow> {
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
+    let alloc = mtm.alloc::<NSWindow>();
+    // SAFETY: initWithContentRect:styleMask:backing:defer: is NSWindow's designated initializer.
+    let window: Retained<NSWindow> = unsafe {
+        msg_send![
+            alloc,
+            initWithContentRect: frame,
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false
+        ]
+    };
+    window.setTitle(&NSString::from_str("Key to Mouse"));
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    window.setMinSize(NSSize::new(720.0, 580.0));
+    window.setOpaque(true);
+    window.setHasShadow(true);
+    window.setAcceptsMouseMovedEvents(true);
+    window.setCollectionBehavior(NSWindowCollectionBehavior::Default);
+    // SAFETY: Retaining ownership via Retained<NSWindow> requires disabling auto-release on close.
+    unsafe {
+        window.setReleasedWhenClosed(false);
+    }
+    let proto: &ProtocolObject<dyn NSWindowDelegate> = ProtocolObject::from_ref(delegate);
+    window.setDelegate(Some(proto));
+    window
 }
 
 // ---------------------------------------------------------------------------
@@ -309,7 +352,13 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let key = logical_key_from_keycode(event.keyCode());
-            self.emit(SettingsViewEvent::KeyDown { key });
+            let flags = event.modifierFlags();
+            let command = flags.contains(NSEventModifierFlags::Command);
+            let text = event
+                .characters()
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_control()));
+            self.emit(SettingsViewEvent::KeyDown { key, text, command });
         }
     }
 );
@@ -318,11 +367,11 @@ impl SettingsView {
     pub fn new(
         mtm: MainThreadMarker,
         frame: NSRect,
-        callback: Box<dyn FnMut(SettingsViewEvent)>,
+        callback: SettingsEventCallback,
     ) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(SettingsViewIvars {
             buffer: RefCell::new(None),
-            callback: Rc::new(RefCell::new(callback)),
+            callback,
             last_mouse_down_event: RefCell::new(None),
         });
         // SAFETY: initWithFrame: is NSView's designated initializer.
