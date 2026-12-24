@@ -1,3 +1,5 @@
+**English** | [中文](docs/i18n/README.zh-CN.md) | [Español](docs/i18n/README.es.md) | [Français](docs/i18n/README.fr.md) | [Português](docs/i18n/README.pt.md) | [Русский](docs/i18n/README.ru.md) | [Deutsch](docs/i18n/README.de.md) | [日本語](docs/i18n/README.ja.md) | [한국어](docs/i18n/README.ko.md)
+
 # Key to Mouse (K2M)
 
 **Key to Mouse (K2M)** (`k2m`) is an open-source, **GPL-3.0-or-later** Rust desktop application for controlling the mouse pointer entirely from the keyboard on **macOS**, **Windows 11**, and **Linux (X11 and Wayland)**.

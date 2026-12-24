@@ -29,6 +29,7 @@ k2m/
 │       ├── tray_template.png     # 36 px @2x macOS template tray icon
 │       └── linux/                # hicolor PNGs (16, 24, 32, 48, 64, 128, 256, 512)
 ├── docs/
+│   ├── i18n/                     # Translated README files (zh-CN, es, fr, pt, ru, de, ja, ko)
 │   ├── wayland.md                # Honest Wayland capability matrix & permissions
 │   └── screenshots/              # Verified UI & overlay screenshots
 ├── scripts/
@@ -138,7 +139,7 @@ k2m/
    - `cargo test`
 4. **Git discipline**: Commit after each self-contained change with a clear English message and push to `origin main`. Never force-push. Never commit secrets, build output (`/target/`, `/dist/`), or reference screenshots.
 5. **Honesty**: Never fake unsupported Wayland features and never claim anything works without verifying it. Clearly label Windows and Linux builds as untested previews until verified on real hardware.
-6. **English only** for all code comments, commits, docs, UI text, and responses.
+6. **English only** for all code comments, commits, core docs, UI text, and responses (with translated README files kept under `docs/i18n/`).
 
 ---
 
