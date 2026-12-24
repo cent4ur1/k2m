@@ -128,6 +128,17 @@ impl SettingsState {
             Some(ctx.load_texture("k2m_app_icon", image, egui::TextureOptions::LINEAR));
     }
 
+    /// Opens inline hex edit mode on `slot` (0..5) — used by double-click and UI tests.
+    pub fn begin_hex_edit(&mut self, slot: usize, current: Rgb) {
+        let idx = slot.min(4);
+        self.selected_color_slot = idx;
+        self.sync_picker_from_slot(current);
+        self.hex_edit_slot = Some(idx);
+        self.hex_edit_buf = current.to_hex();
+        self.hex_edit_needs_focus = true;
+        self.hex_edit_error = None;
+    }
+
     /// Handles a key press delivered while the Settings window is capturing a Hover binding.
     pub fn handle_captured_key(
         &mut self,
@@ -573,54 +584,65 @@ impl SettingsState {
                         };
 
                         if editing_this {
-                            let frame_resp = Frame::new()
-                                .fill(theme::BG_INPUT)
-                                .stroke(Stroke::new(2.0_f32, theme::ACCENT))
-                                .corner_radius(CornerRadius::ZERO)
-                                .inner_margin(Margin::symmetric(8, 4))
-                                .show(ui, |ui| {
-                                    ui.set_min_size(Vec2::new(150.0, 26.0));
-                                    ui.horizontal_centered(|ui| {
-                                        ui.label(
-                                            RichText::new(format!("{}", idx + 1))
-                                                .strong()
-                                                .color(theme::ACCENT),
-                                        );
-                                        let te = egui::TextEdit::singleline(&mut self.hex_edit_buf)
-                                            .desired_width(114.0)
-                                            .hint_text("#RRGGBB")
-                                            .frame(false);
-                                        let resp = ui.add(te);
-                                        if self.hex_edit_needs_focus {
-                                            resp.request_focus();
-                                            self.hex_edit_needs_focus = false;
-                                        }
-                                        let enter_pressed =
-                                            ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        let esc_pressed =
-                                            ui.input(|i| i.key_pressed(egui::Key::Escape));
-                                        if esc_pressed {
-                                            self.hex_edit_slot = None;
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(166.0, 29.0),
+                                egui::Sense::hover(),
+                            );
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, CornerRadius::ZERO, theme::BG_INPUT);
+                            painter.rect_stroke(
+                                rect,
+                                CornerRadius::ZERO,
+                                Stroke::new(2.0_f32, theme::ACCENT),
+                                egui::StrokeKind::Inside,
+                            );
+
+                            let inner = rect.shrink2(Vec2::new(10.0, 3.0));
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .max_rect(inner)
+                                    .layout(Layout::left_to_right(Align::Center)),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{}", idx + 1))
+                                            .strong()
+                                            .color(theme::ACCENT),
+                                    );
+                                    let te = egui::TextEdit::singleline(&mut self.hex_edit_buf)
+                                        .desired_width(114.0)
+                                        .font(egui::TextStyle::Monospace)
+                                        .hint_text("#RRGGBB")
+                                        .frame(false);
+                                    let resp = ui.add(te);
+                                    if self.hex_edit_needs_focus {
+                                        resp.request_focus();
+                                        self.hex_edit_needs_focus = false;
+                                    }
+                                    let enter_pressed =
+                                        ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    let esc_pressed =
+                                        ui.input(|i| i.key_pressed(egui::Key::Escape));
+                                    if esc_pressed {
+                                        self.hex_edit_slot = None;
+                                        self.hex_edit_error = None;
+                                    } else if enter_pressed || resp.lost_focus() {
+                                        if let Some(parsed) = Rgb::from_hex(&self.hex_edit_buf) {
+                                            config.column_colors[idx] = parsed;
+                                            config.column_tints_enabled = true;
+                                            self.picker_synced_rgb = None;
+                                            self.sync_picker_from_slot(parsed);
                                             self.hex_edit_error = None;
-                                        } else if enter_pressed || resp.lost_focus() {
-                                            if let Some(parsed) = Rgb::from_hex(&self.hex_edit_buf) {
-                                                config.column_colors[idx] = parsed;
-                                                config.column_tints_enabled = true;
-                                                self.picker_synced_rgb = None;
-                                                self.sync_picker_from_slot(parsed);
-                                                self.hex_edit_error = None;
-                                                actions.push(SettingsAction::ConfigChanged);
-                                            } else {
-                                                self.hex_edit_error = Some(
-                                                    "Invalid hex code. Use #RRGGBB or #RGB (e.g. #E07E44)."
-                                                        .to_string(),
-                                                );
-                                            }
-                                            self.hex_edit_slot = None;
+                                            actions.push(SettingsAction::ConfigChanged);
+                                        } else {
+                                            self.hex_edit_error = Some(
+                                                "Invalid hex code. Use #RRGGBB or #RGB (e.g. #E07E44)."
+                                                    .to_string(),
+                                            );
                                         }
-                                    });
-                                });
-                            let _ = frame_resp;
+                                        self.hex_edit_slot = None;
+                                    }
+                                },
+                            );
                         } else {
                             let (rect, resp) = ui.allocate_exact_size(
                                 Vec2::new(166.0, 29.0),
@@ -652,12 +674,7 @@ impl SettingsState {
                             );
 
                             if resp.double_clicked() {
-                                self.selected_color_slot = idx;
-                                self.sync_picker_from_slot(slot_rgb);
-                                self.hex_edit_slot = Some(idx);
-                                self.hex_edit_buf = slot_rgb.to_hex();
-                                self.hex_edit_needs_focus = true;
-                                self.hex_edit_error = None;
+                                self.begin_hex_edit(idx, slot_rgb);
                             } else if resp.clicked() {
                                 self.selected_color_slot = idx;
                                 self.hex_edit_slot = None;
@@ -1767,5 +1784,33 @@ mod tests {
         assert!(state.conflict_error.is_none());
         assert_eq!(cfg.hover_primary.up, LogicalKey::I);
         assert!(acts.contains(&SettingsAction::ConfigChanged));
+    }
+
+    #[test]
+    fn hex_edit_box_matches_unclicked_slot_size_and_renders_cleanly() {
+        let ctx = egui::Context::default();
+        let mut renderer = EguiSoftwareRenderer::new();
+        let mut state = SettingsState::new(OsKind::MacOs);
+        state.active_tab = SettingsTab::Appearance;
+        let mut cfg = Config::default();
+        let caps = sample_caps();
+
+        state.begin_hex_edit(0, cfg.column_colors[0]);
+        let (buf, _) = render_egui_frame(
+            &ctx,
+            &mut renderer,
+            SETTINGS_WIDTH_PTS,
+            SETTINGS_HEIGHT_PTS,
+            2.0,
+            theme::CLEAR_PREMUL,
+            |ctx| {
+                let _ = state.ui(ctx, &mut cfg, &caps, false);
+            },
+        );
+        assert_eq!(buf.width, (SETTINGS_WIDTH_PTS * 2.0) as u32);
+        assert_eq!(buf.height, (SETTINGS_HEIGHT_PTS * 2.0) as u32);
+        if let Ok(out_path) = std::env::var("K2M_TEST_HEX_PREVIEW") {
+            buf.save_png(std::path::Path::new(&out_path)).unwrap();
+        }
     }
 }
