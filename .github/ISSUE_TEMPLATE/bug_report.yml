@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a bug in Key to Mouse (K2M)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue with **Key to Mouse (K2M)**.
+        Local K2M logs never record typed keys or personal data, and nothing is uploaded automatically.
+
+  - type: input
+    id: version
+    attributes:
+      label: K2M Version
+      description: Version shown in Settings → About or `k2m --version`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating System & Desktop / Window Manager
+      description: Include OS version, architecture, X11 vs Wayland (on Linux), and any tiling WM (e.g. AeroSpace, Sway, Hyprland).
+      placeholder: "macOS 15.2 (arm64), AeroSpace"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Clear numbered steps to reproduce the problem.
+      placeholder: |
+        1. Open Settings and select Quick mode (Command)
+        2. Tap Left Command
+        3. Press G, G, Q
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant Log Excerpt (Optional)
+      description: Use Settings → About → "Show log file" to locate k2m.log. Please review before pasting.
+      render: text
+    validations:
+      required: false

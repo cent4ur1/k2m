@@ -22,18 +22,20 @@ k2m/
 │   └── icons/
 │       ├── k2m_icon.svg          # Original master SVG icon (unmodified)
 │       ├── k2m_small.svg         # Solid pointer icon (16–32 px & tray, no characters)
+│       ├── k2m_tray_template.svg # Solid monochrome pointer silhouette for macOS menu bar
 │       ├── k2m.icns              # macOS app icon
 │       ├── k2m.ico               # Windows icon (16–256 px)
-│       ├── tray.png              # 32 px tray icon (light & dark readable)
+│       ├── tray.png              # 32 px outlined tray icon (light & dark readable)
+│       ├── tray_template.png     # 36 px @2x macOS template tray icon
 │       └── linux/                # hicolor PNGs (16, 24, 32, 48, 64, 128, 256, 512)
 ├── docs/
 │   ├── wayland.md                # Honest Wayland capability matrix & permissions
 │   └── screenshots/              # Verified UI & overlay screenshots
 ├── scripts/
-│   ├── generate_icons.sh         # Renders .icns, .ico, Linux PNGs, and tray icon
-│   ├── build-macos.sh            # Builds binary + K2M.app bundle (no secrets/personal paths)
-│   ├── build-linux.sh            # Builds Linux binary + icon/desktop staging
-│   └── build-windows.ps1         # Builds Windows binary + staging archive
+│   ├── generate_icons.sh         # Renders .icns, .ico, Linux PNGs, and tray icons
+│   ├── build-macos.sh            # Builds binary + Key to Mouse.app bundle (no secrets/personal paths)
+│   ├── build-linux.sh            # Builds Linux preview binary + icon/desktop staging
+│   └── build-windows.ps1         # Builds Windows preview binary + staging directory
 ├── .github/
 │   ├── ISSUE_TEMPLATE/
 │   │   └── bug_report.yml        # Structured GitHub bug report form
@@ -41,8 +43,9 @@ k2m/
 │       ├── ci.yml                # Build & test macOS/Linux/Windows (x64 & ARM64), read-only
 │       └── ai-fix.yml            # Owner-only /fix workflow using Gemini API key -> PR
 └── src/
-    ├── main.rs                   # Entry point, CLI flags (including screenshot/IPC helpers)
+    ├── main.rs                   # Entry point, CLI flags (including screenshot & Linux IPC helpers)
     ├── lib.rs                    # Library exports for unit & integration tests
+    ├── icons.rs                  # Embedded icon PNG/ICO bytes & decoders
     ├── core/
     │   ├── mod.rs
     │   ├── keys.rs               # Logical key enums (Grid, SubGrid, Modifier, Hover, Action)
@@ -61,10 +64,11 @@ k2m/
     │   ├── settings.rs           # Square-cornered Settings window (5 tabs + live preview hooks)
     │   └── theme.rs              # Clean dark-neutral square-cornered UI palette & styling
     └── platform/
-        ├── mod.rs                # Shared PlatformBackend trait, events, commands, capabilities
+        ├── mod.rs                # Shared PlatformBackend trait, capabilities, launch dispatcher
+        ├── keymaps.rs            # Pure cross-platform Windows VK and Linux evdev/X11 keymaps
         ├── macos/                # AppKit NSPanel overlay, CGEventTap, CGEvent mouse, tray, AX
         ├── windows/              # Win32 layered overlay, LL hooks, SendInput, DWM square window, tray
-        └── linux/                # X11 (x11rb/XTest/XI2) + Wayland (wlr-layer-shell/evdev/uinput) + SNI tray
+        └── linux/                # X11 (x11rb/XTest/XI2) + Wayland (wlr-layer-shell/evdev/uinput) + SNI tray + IPC
 ```
 
 ---

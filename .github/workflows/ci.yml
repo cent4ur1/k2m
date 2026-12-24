@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  format:
+    name: Rustfmt
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64 (aarch64-apple-darwin)
+            os: macos-14
+            target: aarch64-apple-darwin
+            run_tests: true
+            script: bash scripts/build-macos.sh --target aarch64-apple-darwin
+
+          - name: macOS x64 (x86_64-apple-darwin)
+            os: macos-14
+            target: x86_64-apple-darwin
+            run_tests: false
+            script: bash scripts/build-macos.sh --target x86_64-apple-darwin
+
+          - name: Linux x64 — Untested Preview (x86_64-unknown-linux-gnu)
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            run_tests: true
+            script: bash scripts/build-linux.sh --target x86_64-unknown-linux-gnu
+
+          - name: Linux ARM64 — Untested Preview (aarch64-unknown-linux-gnu)
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            run_tests: true
+            script: bash scripts/build-linux.sh --target aarch64-unknown-linux-gnu
+
+          - name: Windows x64 — Untested Preview (x86_64-pc-windows-msvc)
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            run_tests: true
+            script: pwsh -File scripts/build-windows.ps1 -Target x86_64-pc-windows-msvc
+
+          - name: Windows ARM64 — Untested Preview (aarch64-pc-windows-msvc)
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            run_tests: false
+            script: pwsh -File scripts/build-windows.ps1 -Target aarch64-pc-windows-msvc
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - name: Clippy
+        run: cargo clippy --target ${{ matrix.target }} --all-targets -- -D warnings
+
+      - name: Unit tests
+        if: matrix.run_tests
+        run: cargo test --target ${{ matrix.target }}
+
+      - name: Build package
+        run: ${{ matrix.script }}

@@ -11,8 +11,8 @@ use crate::core::logging::build_bug_report_url;
 use crate::platform::{CapabilityReport, PermissionState};
 use crate::ui::theme;
 
-pub const SETTINGS_WIDTH_PTS: f32 = 780.0;
-pub const SETTINGS_HEIGHT_PTS: f32 = 560.0;
+pub const SETTINGS_WIDTH_PTS: f32 = 800.0;
+pub const SETTINGS_HEIGHT_PTS: f32 = 660.0;
 pub const TITLEBAR_HEIGHT_PTS: f32 = 38.0;
 
 /// The five Settings navigation sections.
@@ -399,10 +399,11 @@ impl SettingsState {
             });
             ui.add_space(4.0);
 
+            ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(240.0);
             let slider = egui::Slider::new(&mut config.opacity, MIN_OPACITY..=MAX_OPACITY)
                 .show_value(false)
                 .step_by(0.01);
-            if ui.add_sized([ui.available_width(), 22.0], slider).changed() {
+            if ui.add(slider).changed() {
                 config.sanitize();
                 actions.push(SettingsAction::ConfigChanged);
             }
@@ -666,6 +667,7 @@ impl SettingsState {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label("Pointer speed:");
+                ui.spacing_mut().slider_width = 210.0;
                 let slider = egui::Slider::new(
                     &mut config.hover_speed_px_per_sec,
                     MIN_HOVER_SPEED..=MAX_HOVER_SPEED,

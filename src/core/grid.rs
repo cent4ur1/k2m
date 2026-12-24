@@ -145,13 +145,13 @@ pub fn overlay_alphas(opacity: f32, fade_factor: f32) -> OverlayAlphas {
         column_tint: (master * 0.88).clamp(0.0, 0.96),
         dimmed_column_tint: (master * 0.42).clamp(0.0, 0.65),
         active_column_tint: (master * 0.98).clamp(0.0, 0.96),
-        vertical_line: (master * 0.94).clamp(0.0, 0.98),
-        horizontal_line: (master * 0.68).clamp(0.0, 0.92),
-        label: (master * 1.45).clamp(0.0, 0.98),
-        dimmed_label: (master * 0.55).clamp(0.0, 0.65),
-        subgrid_bg: (master * 0.92).clamp(0.0, 0.96),
-        subgrid_line: (master * 1.15).clamp(0.0, 0.98),
-        subgrid_label: (master * 1.55).clamp(0.0, 1.0),
+        vertical_line: (master * 0.96).clamp(0.0, 0.98),
+        horizontal_line: (master * 0.72).clamp(0.0, 0.94),
+        label: (master * 1.65).clamp(0.0, 0.99),
+        dimmed_label: (master * 0.58).clamp(0.0, 0.65),
+        subgrid_bg: (master * 0.95).clamp(0.0, 0.96),
+        subgrid_line: (master * 1.25).clamp(0.0, 0.98),
+        subgrid_label: (master * 1.75).clamp(0.0, 1.0),
     }
 }
 
@@ -255,7 +255,7 @@ mod tests {
         let low = overlay_alphas(MIN_OPACITY, 1.0);
         assert!(low.column_tint < 0.12);
         assert!(low.vertical_line < 0.12);
-        assert!(low.label < 0.16);
+        assert!(low.label < 0.18);
 
         let high = overlay_alphas(MAX_OPACITY, 1.0);
         assert!(high.column_tint > 0.80);

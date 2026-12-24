@@ -90,7 +90,7 @@ pub fn build_capability_report() -> CapabilityReport {
             },
             summary: "Required for solo-tap hotkeys, swallowing keys while the overlay is open, and clicking."
                 .to_string(),
-            instructions: "Open System Settings → Privacy & Security → Accessibility and enable Key to Mouse (K2M). Hotkeys activate automatically once granted."
+            instructions: "Open System Settings > Privacy & Security > Accessibility and enable Key to Mouse (K2M). Hotkeys activate automatically once granted."
                 .to_string(),
             action_label: Some("Open Accessibility Settings".to_string()),
             action_id: Some("macos_accessibility"),
@@ -104,7 +104,7 @@ pub fn build_capability_report() -> CapabilityReport {
             },
             summary: "Allows reliable modifier solo-tap detection across all applications on modern macOS."
                 .to_string(),
-            instructions: "If solo-tap hotkeys do not trigger after enabling Accessibility, also enable Key to Mouse in Privacy & Security → Input Monitoring."
+            instructions: "If solo-tap hotkeys do not trigger after enabling Accessibility, also enable Key to Mouse in Privacy & Security > Input Monitoring."
                 .to_string(),
             action_label: Some("Open Input Monitoring Settings".to_string()),
             action_id: Some("macos_input_monitoring"),

@@ -231,7 +231,7 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
         // Centered sub-grid character labels.
         let sub_w = (cw / SUBGRID_COLS as f64) as f32;
         let sub_h = (ch / SUBGRID_ROWS as f64) as f32;
-        let sub_px = (sub_h * 0.74).min(sub_w * 0.78).max(6.0 * scale);
+        let sub_px = (sub_h * 0.86).min(sub_w * 0.85).max(7.0 * scale);
         let mut sub_cache = build_glyph_cache(sub_px);
 
         for (sr, sub_row_labels) in SUBGRID_LABELS.iter().enumerate() {

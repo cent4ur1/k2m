@@ -184,6 +184,14 @@ fn rasterize_triangle(
     };
 
     let positive = area > 0.0;
+    let (ax, ay, bx, by, cx, cy) = if positive {
+        (x0, y0, x1, y1, x2, y2)
+    } else {
+        (x0, y0, x2, y2, x1, y1)
+    };
+    let top_left_0 = is_top_left(bx, by, cx, cy);
+    let top_left_1 = is_top_left(cx, cy, ax, ay);
+    let top_left_2 = is_top_left(ax, ay, bx, by);
     let stride = target.width as usize * 4;
 
     for py in min_y..max_y {
@@ -191,18 +199,23 @@ fn rasterize_triangle(
         let row_offset = py as usize * stride;
         for px in min_x..max_x {
             let sx = px as f32 + 0.5;
-            let w0 = edge_fn(x1, y1, x2, y2, sx, sy);
-            let w1 = edge_fn(x2, y2, x0, y0, sx, sy);
-            let w2 = edge_fn(x0, y0, x1, y1, sx, sy);
+            let e0 = edge_fn(bx, by, cx, cy, sx, sy);
+            let e1 = edge_fn(cx, cy, ax, ay, sx, sy);
+            let e2 = edge_fn(ax, ay, bx, by, sx, sy);
 
-            let inside = if positive {
-                w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
-            } else {
-                w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0
-            };
+            // Standard top-left fill rule prevents double-blending shared edges of translucent quads.
+            let inside = (e0 > 0.0 || (e0 == 0.0 && top_left_0))
+                && (e1 > 0.0 || (e1 == 0.0 && top_left_1))
+                && (e2 > 0.0 || (e2 == 0.0 && top_left_2));
             if !inside {
                 continue;
             }
+
+            let (w0, w1, w2) = if positive {
+                (e0, e1, e2)
+            } else {
+                (-e0, -e2, -e1)
+            };
 
             let b0 = w0 * inv_area;
             let b1 = w1 * inv_area;
@@ -255,6 +268,13 @@ fn rasterize_triangle(
 #[inline]
 fn edge_fn(ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32) -> f32 {
     (cx - ax) * (by - ay) - (cy - ay) * (bx - ax)
+}
+
+#[inline]
+fn is_top_left(ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+    let dy = by - ay;
+    let dx = bx - ax;
+    dy > 0.0 || (dy == 0.0 && dx < 0.0)
 }
 
 #[inline]
