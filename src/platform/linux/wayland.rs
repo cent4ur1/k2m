@@ -25,7 +25,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 
 use crate::core::config::{ClickMode, Config};
 use crate::core::grid::{Point, Rect, fade_in_factor};
-use crate::core::keys::{MouseAction, OsKind};
+use crate::core::keys::{MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{AppMode, EngineEffect, GridIntent, GridSession, InputEngine};
 use crate::platform::keymaps::linux_evdev_to_logical;
@@ -754,9 +754,25 @@ impl PlatformBackend for WaylandBackend {
         }
     }
 
-    fn move_pointer_relative(&self, dx: f64, dy: f64) {
+    fn move_pointer_relative(&self, dx: f64, dy: f64, _dragging: bool) {
         if let Some(vp) = &self.state.virtual_pointer {
             vp.motion(0, dx, dy);
+            vp.frame();
+        }
+    }
+
+    fn set_mouse_button(&self, button: MouseButton, pressed: bool) {
+        if let Some(vp) = &self.state.virtual_pointer {
+            let btn = match button {
+                MouseButton::Left => BTN_LEFT,
+                MouseButton::Right => BTN_RIGHT,
+            };
+            let state = if pressed {
+                wl_pointer::ButtonState::Pressed
+            } else {
+                wl_pointer::ButtonState::Released
+            };
+            vp.button(0, btn, state);
             vp.frame();
         }
     }
@@ -1203,11 +1219,18 @@ fn apply_wayland_effects(
                     }
                 }
             }
-            EngineEffect::MovePointerRelative { dx, dy } => {
+            EngineEffect::MovePointerRelative { dx, dy, dragging } => {
                 if backend.state.virtual_pointer.is_some() {
-                    backend.move_pointer_relative(dx, dy);
+                    backend.move_pointer_relative(dx, dy, dragging);
                 } else if let Some(uinput) = backend.uinput_ptr.as_mut() {
                     uinput.move_relative(dx, dy);
+                }
+            }
+            EngineEffect::SetMouseButton { button, pressed } => {
+                if backend.state.virtual_pointer.is_some() {
+                    backend.set_mouse_button(button, pressed);
+                } else if let Some(uinput) = backend.uinput_ptr.as_mut() {
+                    uinput.set_button(button, pressed);
                 }
             }
             EngineEffect::Scroll { dx, dy, smooth } => {

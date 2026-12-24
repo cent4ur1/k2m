@@ -41,7 +41,7 @@
 - Separate continuous pointer mode with its own solo-tap hotkey (default: **Left Option** / **Left Alt**). Tap to enter; tap again or press `Esc` to leave.
 - Pointer moves smoothly while a direction key is held (with adjustable **Pointer speed** and **Mouse acceleration** sliders) and stops immediately upon release.
 - Hold **Space** + any Hover movement key to scroll (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth glide vs. instant wheel steps) and a **Scroll speed** slider.
-- `G` left-clicks and `H` right-clicks while staying in Hover mode.
+- `G` left-clicks (hold `G` while moving to drag-click) and `H` right-clicks while staying in Hover mode.
 - Both **WASD** and **Arrow keys** work by default (shown side by side in two columns in Settings) and every direction can be customized with automatic conflict prevention.
 
 ### 4. Settings, Tray & Privacy

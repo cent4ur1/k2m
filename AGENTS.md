@@ -108,7 +108,7 @@ k2m/
 - Separate mode with its own solo-tap hotkey (default: **Left Option** / Left Alt). Tap to enter; tap again or press `Esc` to leave.
 - Holding a direction key moves the pointer smoothly (with configurable **Pointer speed** and **Mouse acceleration** sliders); releasing stops movement and resets acceleration immediately.
 - Holding `Space` + a movement key acts as the scroll wheel (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth pixels vs. instant wheel steps) and a **Scroll speed** slider.
-- `G` performs a left-click; `H` performs a right-click (remaining in Hover mode).
+- `G` presses/releases the left mouse button (tap to left-click, hold `G` while moving to drag-click); `H` performs a right-click (remaining in Hover mode).
 - Default movement keys: **both** `WASD` and Arrow keys, presented side-by-side in two columns in Settings, with full user customization for Up, Down, Left, and Right.
 - Conflict prevention: No overlap allowed between Grid and Hover hotkeys (including either side of a Quick modifier pair), or between Hover movement keys, `G`/`H`, `Esc`, and duplicate directions.
 

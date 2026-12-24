@@ -19,7 +19,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSTimer};
 
 use crate::core::config::Config;
 use crate::core::grid::{Point, Rect, fade_in_factor};
-use crate::core::keys::{LogicalKey, MouseAction, OsKind};
+use crate::core::keys::{LogicalKey, MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
     AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
@@ -186,8 +186,12 @@ impl PlatformBackend for MacOsBackend {
         mouse::move_pointer(point);
     }
 
-    fn move_pointer_relative(&self, dx: f64, dy: f64) {
-        mouse::move_pointer_relative(self.mtm, dx, dy);
+    fn move_pointer_relative(&self, dx: f64, dy: f64, dragging: bool) {
+        mouse::move_pointer_relative(self.mtm, dx, dy, dragging);
+    }
+
+    fn set_mouse_button(&self, button: MouseButton, pressed: bool) {
+        mouse::set_mouse_button(button, pressed);
     }
 
     fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
@@ -248,8 +252,11 @@ impl RuntimeController {
                 EngineEffect::MovePointer { point } => {
                     self.backend.move_pointer(point);
                 }
-                EngineEffect::MovePointerRelative { dx, dy } => {
-                    self.backend.move_pointer_relative(dx, dy);
+                EngineEffect::MovePointerRelative { dx, dy, dragging } => {
+                    self.backend.move_pointer_relative(dx, dy, dragging);
+                }
+                EngineEffect::SetMouseButton { button, pressed } => {
+                    self.backend.set_mouse_button(button, pressed);
                 }
                 EngineEffect::Scroll { dx, dy, smooth } => {
                     self.backend.scroll(dx, dy, smooth);

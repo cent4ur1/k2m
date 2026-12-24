@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::core::config::Config;
 use crate::core::grid::{Point, Rect};
-use crate::core::keys::MouseAction;
+use crate::core::keys::{MouseAction, MouseButton};
 use crate::core::logging::AppLogger;
 use crate::core::state::GridSession;
 
@@ -72,7 +72,8 @@ pub trait PlatformBackend {
     fn update_overlay(&mut self, session: GridSession, config: &Config);
     fn hide_overlay(&mut self);
     fn move_pointer(&self, point: Point);
-    fn move_pointer_relative(&self, dx: f64, dy: f64);
+    fn move_pointer_relative(&self, dx: f64, dy: f64, dragging: bool);
+    fn set_mouse_button(&self, button: MouseButton, pressed: bool);
     fn scroll(&self, dx: i32, dy: i32, smooth: bool);
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>);
     fn set_hover_indicator(&mut self, active: bool);

@@ -13,7 +13,7 @@ use evdev::{
 };
 
 use crate::core::grid::{Point, Rect};
-use crate::core::keys::{LogicalKey, ModifierKey, MouseAction};
+use crate::core::keys::{LogicalKey, ModifierKey, MouseAction, MouseButton};
 use crate::platform::keymaps::{linux_evdev_to_logical, linux_evdev_to_modifier};
 
 /// Honest runtime probe of Linux `/dev/input` and `/dev/uinput` device permissions.
@@ -251,6 +251,18 @@ impl UinputPointer {
         if !events.is_empty() {
             let _ = self.device.emit(&events);
         }
+    }
+
+    pub fn set_button(&mut self, button: MouseButton, pressed: bool) {
+        let key = match button {
+            MouseButton::Left => Key::BTN_LEFT,
+            MouseButton::Right => Key::BTN_RIGHT,
+        };
+        let _ = self.device.emit(&[InputEvent::new(
+            EventType::KEY,
+            key.code(),
+            i32::from(pressed),
+        )]);
     }
 
     pub fn perform_action(&mut self, action: MouseAction, point: Option<Point>, display: Rect) {

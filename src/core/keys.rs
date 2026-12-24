@@ -128,6 +128,13 @@ impl ModifierKey {
     }
 }
 
+/// Discrete mouse button for press/release drag control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
 /// Mouse actions triggered after selecting a target in Grid mode or during Hover mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MouseAction {

@@ -23,7 +23,7 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::core::config::{ClickMode, Config};
 use crate::core::grid::{Point, Rect, fade_in_factor};
-use crate::core::keys::{MouseAction, OsKind};
+use crate::core::keys::{MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
     AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
@@ -351,7 +351,7 @@ impl PlatformBackend for X11Backend {
         let _ = self.conn.flush();
     }
 
-    fn move_pointer_relative(&self, dx: f64, dy: f64) {
+    fn move_pointer_relative(&self, dx: f64, dy: f64, _dragging: bool) {
         let _ = xtest::fake_input(
             &self.conn,
             X11_MOTION_NOTIFY,
@@ -360,6 +360,29 @@ impl PlatformBackend for X11Backend {
             x11rb::NONE,
             dx.round() as i16,
             dy.round() as i16,
+            0,
+        );
+        let _ = self.conn.flush();
+    }
+
+    fn set_mouse_button(&self, button: MouseButton, pressed: bool) {
+        let btn = match button {
+            MouseButton::Left => 1u8,
+            MouseButton::Right => 3u8,
+        };
+        let ev_type = if pressed {
+            X11_BUTTON_PRESS
+        } else {
+            X11_BUTTON_RELEASE
+        };
+        let _ = xtest::fake_input(
+            &self.conn,
+            ev_type,
+            btn,
+            x11rb::CURRENT_TIME,
+            self.root,
+            0,
+            0,
             0,
         );
         let _ = self.conn.flush();
@@ -871,7 +894,12 @@ fn apply_x11_effects(
                 logger.log(LogEvent::OverlayHidden);
             }
             EngineEffect::MovePointer { point } => backend.move_pointer(point),
-            EngineEffect::MovePointerRelative { dx, dy } => backend.move_pointer_relative(dx, dy),
+            EngineEffect::MovePointerRelative { dx, dy, dragging } => {
+                backend.move_pointer_relative(dx, dy, dragging);
+            }
+            EngineEffect::SetMouseButton { button, pressed } => {
+                backend.set_mouse_button(button, pressed);
+            }
             EngineEffect::Scroll { dx, dy, smooth } => backend.scroll(dx, dy, smooth),
             EngineEffect::PerformAction { action, point } => {
                 backend.perform_mouse_action(action, point);

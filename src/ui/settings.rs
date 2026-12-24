@@ -990,7 +990,7 @@ impl SettingsState {
             ui.label(
                 RichText::new(
                     "Tap the Hover hotkey to enter; tap again or press Esc to leave. \
-                     Hold a direction key to move; hold Space + direction key to scroll. G left-clicks, H right-clicks.",
+                     Hold a direction key to move; hold Space + direction key to scroll. G left-clicks (hold G to drag), H right-clicks.",
                 )
                 .small()
                 .color(theme::TEXT_SECONDARY),

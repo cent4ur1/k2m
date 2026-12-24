@@ -11,7 +11,7 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::core::grid::{Point, Rect};
-use crate::core::keys::MouseAction;
+use crate::core::keys::{MouseAction, MouseButton};
 
 /// Returns the height of the macOS primary display (used to convert between AppKit bottom-left
 /// coordinates and CoreGraphics top-left coordinates).
@@ -105,25 +105,51 @@ fn desktop_bounds_cg(mtm: MainThreadMarker) -> Rect {
     )
 }
 
-/// Moves the mouse pointer to an absolute CoreGraphics screen coordinate.
-pub fn move_pointer(point: Point) {
+/// Moves the mouse pointer to an absolute CoreGraphics screen coordinate,
+/// emitting `LeftMouseDragged` instead of `MouseMoved` when `dragging` is true.
+fn move_pointer_with_event(point: Point, dragging: bool) {
     let cg_pt = CGPoint::new(point.x, point.y);
     let _ = CGWarpMouseCursorPosition(cg_pt);
     let _ = CGAssociateMouseAndMouseCursorPosition(true);
-    if let Some(ev) =
-        CGEvent::new_mouse_event(None, CGEventType::MouseMoved, cg_pt, CGMouseButton::Left)
-    {
+    let event_type = if dragging {
+        CGEventType::LeftMouseDragged
+    } else {
+        CGEventType::MouseMoved
+    };
+    if let Some(ev) = CGEvent::new_mouse_event(None, event_type, cg_pt, CGMouseButton::Left) {
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
     }
 }
 
+/// Moves the mouse pointer to an absolute CoreGraphics screen coordinate.
+pub fn move_pointer(point: Point) {
+    move_pointer_with_event(point, false);
+}
+
 /// Moves the mouse pointer smoothly by `(dx, dy)` pixels (clamped to active desktop bounds).
-pub fn move_pointer_relative(mtm: MainThreadMarker, dx: f64, dy: f64) {
+/// Posts `LeftMouseDragged` when `dragging` is true so macOS drag-and-drop and text selection work.
+pub fn move_pointer_relative(mtm: MainThreadMarker, dx: f64, dy: f64, dragging: bool) {
     let cur = current_pointer_cg();
     let bounds = desktop_bounds_cg(mtm);
     let nx = (cur.x + dx).clamp(bounds.x, (bounds.x + bounds.width - 1.0).max(bounds.x));
     let ny = (cur.y + dy).clamp(bounds.y, (bounds.y + bounds.height - 1.0).max(bounds.y));
-    move_pointer(Point::new(nx, ny));
+    move_pointer_with_event(Point::new(nx, ny), dragging);
+}
+
+/// Presses or releases a mouse button at the current pointer position (used for Hover hold-G drag).
+pub fn set_mouse_button(button: MouseButton, pressed: bool) {
+    let cur = current_pointer_cg();
+    let cg_pt = CGPoint::new(cur.x, cur.y);
+    let (ev_type, cg_btn) = match (button, pressed) {
+        (MouseButton::Left, true) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
+        (MouseButton::Left, false) => (CGEventType::LeftMouseUp, CGMouseButton::Left),
+        (MouseButton::Right, true) => (CGEventType::RightMouseDown, CGMouseButton::Right),
+        (MouseButton::Right, false) => (CGEventType::RightMouseUp, CGMouseButton::Right),
+    };
+    if let Some(ev) = CGEvent::new_mouse_event(None, ev_type, cg_pt, cg_btn) {
+        CGEvent::set_integer_value_field(Some(&ev), CGEventField::MouseEventClickState, 1);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+    }
 }
 
 /// Emits a native CoreGraphics scroll wheel event (`Pixel` for touchpad-like smooth scrolling,

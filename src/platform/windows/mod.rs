@@ -53,7 +53,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::core::config::Config;
 use crate::core::grid::{Point, Rect, fade_in_factor};
-use crate::core::keys::{MouseAction, OsKind};
+use crate::core::keys::{MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
     AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
@@ -332,7 +332,7 @@ impl PlatformBackend for WindowsBackend {
         send_absolute_move(point);
     }
 
-    fn move_pointer_relative(&self, dx: f64, dy: f64) {
+    fn move_pointer_relative(&self, dx: f64, dy: f64, _dragging: bool) {
         // SAFETY: Standard Win32 cursor query + absolute clamped virtual-desktop move.
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
@@ -340,6 +340,16 @@ impl PlatformBackend for WindowsBackend {
                 send_absolute_move(Point::new(f64::from(pt.x) + dx, f64::from(pt.y) + dy));
             }
         }
+    }
+
+    fn set_mouse_button(&self, button: MouseButton, pressed: bool) {
+        let flags = match (button, pressed) {
+            (MouseButton::Left, true) => MOUSEEVENTF_LEFTDOWN,
+            (MouseButton::Left, false) => MOUSEEVENTF_LEFTUP,
+            (MouseButton::Right, true) => MOUSEEVENTF_RIGHTDOWN,
+            (MouseButton::Right, false) => MOUSEEVENTF_RIGHTUP,
+        };
+        send_mouse_flag(flags);
     }
 
     fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
@@ -463,6 +473,26 @@ fn send_mouse_click(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS, data: u32, c
     }
 }
 
+fn send_mouse_flag(flags: MOUSE_EVENT_FLAGS) {
+    // SAFETY: Standard Win32 SendInput single button press or release.
+    unsafe {
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        SendInput(1, &input, size_of::<INPUT>() as i32);
+    }
+}
+
 fn send_wheel(flags: MOUSE_EVENT_FLAGS, delta: i32) {
     // SAFETY: Standard Win32 SendInput scroll wheel synthesis.
     unsafe {
@@ -524,8 +554,11 @@ impl WinRuntime {
                     self.logger.log(LogEvent::OverlayHidden);
                 }
                 EngineEffect::MovePointer { point } => self.backend.move_pointer(point),
-                EngineEffect::MovePointerRelative { dx, dy } => {
-                    self.backend.move_pointer_relative(dx, dy);
+                EngineEffect::MovePointerRelative { dx, dy, dragging } => {
+                    self.backend.move_pointer_relative(dx, dy, dragging);
+                }
+                EngineEffect::SetMouseButton { button, pressed } => {
+                    self.backend.set_mouse_button(button, pressed);
                 }
                 EngineEffect::Scroll { dx, dy, smooth } => {
                     self.backend.scroll(dx, dy, smooth);

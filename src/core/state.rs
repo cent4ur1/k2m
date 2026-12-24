@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use crate::core::config::{ClickMode, Config};
 use crate::core::grid::{Point, Rect, subcell_center};
-use crate::core::keys::{HoverDirection, LogicalKey, ModifierKey, ModifierSide, MouseAction};
+use crate::core::keys::{
+    HoverDirection, LogicalKey, ModifierKey, ModifierSide, MouseAction, MouseButton,
+};
 use crate::core::tap::SoloTapDetector;
 
 /// Click behavior for an active Grid overlay session.
@@ -46,6 +48,7 @@ pub struct HoverSession {
     pub speed_px_per_sec: f32,
     pub acceleration: f32,
     pub hold_secs: f32,
+    pub left_button_held: bool,
     pub space_held: bool,
     pub smooth_scroll: bool,
     pub scroll_speed: f32,
@@ -88,6 +91,13 @@ pub enum EngineEffect {
     MovePointerRelative {
         dx: f64,
         dy: f64,
+        /// True while the left mouse button is held in Hover mode (required for macOS `LeftMouseDragged`).
+        dragging: bool,
+    },
+    /// Presses or releases a mouse button without automatically releasing it (used for hold-G drag in Hover mode).
+    SetMouseButton {
+        button: MouseButton,
+        pressed: bool,
     },
     /// Scroll wheel action triggered in Hover mode while holding Space + direction.
     /// Canonical signs: `dy > 0` scrolls UP, `dy < 0` scrolls DOWN,
@@ -217,7 +227,13 @@ impl InputEngine {
                 effects.push(EngineEffect::UpdateOverlay { session: updated });
                 return effects;
             }
-            AppMode::Hover(_) => {
+            AppMode::Hover(hover) => {
+                if hover.left_button_held {
+                    effects.push(EngineEffect::SetMouseButton {
+                        button: MouseButton::Left,
+                        pressed: false,
+                    });
+                }
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
             AppMode::Idle => {}
@@ -240,7 +256,13 @@ impl InputEngine {
     pub fn toggle_hover(&mut self, config: &Config) -> Vec<EngineEffect> {
         let mut effects = Vec::new();
         match &self.mode {
-            AppMode::Hover(_) => {
+            AppMode::Hover(hover) => {
+                if hover.left_button_held {
+                    effects.push(EngineEffect::SetMouseButton {
+                        button: MouseButton::Left,
+                        pressed: false,
+                    });
+                }
                 self.mode = AppMode::Idle;
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
@@ -251,6 +273,7 @@ impl InputEngine {
                     speed_px_per_sec: config.hover_speed_px_per_sec,
                     acceleration: config.hover_acceleration,
                     hold_secs: 0.0,
+                    left_button_held: false,
                     space_held: false,
                     smooth_scroll: config.hover_smooth_scroll,
                     scroll_speed: config.hover_scroll_speed,
@@ -267,6 +290,7 @@ impl InputEngine {
                     speed_px_per_sec: config.hover_speed_px_per_sec,
                     acceleration: config.hover_acceleration,
                     hold_secs: 0.0,
+                    left_button_held: false,
                     space_held: false,
                     smooth_scroll: config.hover_smooth_scroll,
                     scroll_speed: config.hover_scroll_speed,
@@ -284,13 +308,19 @@ impl InputEngine {
     /// Cancels whichever mode is currently active and returns to Idle.
     pub fn cancel(&mut self) -> Vec<EngineEffect> {
         let mut effects = Vec::new();
-        match self.mode {
+        match &self.mode {
             AppMode::Idle => {}
             AppMode::Grid(_) => {
                 self.mode = AppMode::Idle;
                 effects.push(EngineEffect::HideOverlay);
             }
-            AppMode::Hover(_) => {
+            AppMode::Hover(hover) => {
+                if hover.left_button_held {
+                    effects.push(EngineEffect::SetMouseButton {
+                        button: MouseButton::Left,
+                        pressed: false,
+                    });
+                }
                 self.mode = AppMode::Idle;
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
@@ -531,6 +561,29 @@ impl InputEngine {
             return (KeyDisposition::Consume, effects);
         }
 
+        // G presses/holds left mouse button (tap = click, hold + move = drag click).
+        if key == LogicalKey::G {
+            let mut effects = Vec::new();
+            if let AppMode::Hover(hover) = &mut self.mode {
+                if pressed {
+                    if !hover.left_button_held {
+                        hover.left_button_held = true;
+                        effects.push(EngineEffect::SetMouseButton {
+                            button: MouseButton::Left,
+                            pressed: true,
+                        });
+                    }
+                } else if hover.left_button_held {
+                    hover.left_button_held = false;
+                    effects.push(EngineEffect::SetMouseButton {
+                        button: MouseButton::Left,
+                        pressed: false,
+                    });
+                }
+            }
+            return (KeyDisposition::Consume, effects);
+        }
+
         if let Some(action) = key.as_hover_action() {
             if pressed {
                 return (
@@ -683,6 +736,7 @@ impl InputEngine {
         Some(EngineEffect::MovePointerRelative {
             dx: (vx / mag) * dist,
             dy: (vy / mag) * dist,
+            dragging: hover.left_button_held,
         })
     }
 }
@@ -910,7 +964,8 @@ mod tests {
 
         // Diagonal speed is normalized
         let step = engine.tick_hover(0.05).unwrap();
-        if let EngineEffect::MovePointerRelative { dx, dy } = step {
+        if let EngineEffect::MovePointerRelative { dx, dy, dragging } = step {
+            assert!(!dragging);
             assert!(dx > 0.0 && dy < 0.0);
             let dist = (dx * dx + dy * dy).sqrt();
             let expected = f64::from(cfg.hover_speed_px_per_sec) * 0.05;
@@ -924,13 +979,21 @@ mod tests {
         engine.on_key_event(LogicalKey::ArrowRight, false, &cfg);
         assert_eq!(engine.tick_hover(0.05), None);
 
-        // G left-clicks, H right-clicks, staying in Hover mode
-        let (_, e_g) = engine.on_key_event(LogicalKey::G, true, &cfg);
+        // G presses and releases left mouse button (click or hold-to-drag); H right-clicks.
+        let (_, e_g_down) = engine.on_key_event(LogicalKey::G, true, &cfg);
         assert_eq!(
-            e_g,
-            vec![EngineEffect::PerformAction {
-                action: MouseAction::LeftClick,
-                point: None
+            e_g_down,
+            vec![EngineEffect::SetMouseButton {
+                button: MouseButton::Left,
+                pressed: true
+            }]
+        );
+        let (_, e_g_up) = engine.on_key_event(LogicalKey::G, false, &cfg);
+        assert_eq!(
+            e_g_up,
+            vec![EngineEffect::SetMouseButton {
+                button: MouseButton::Left,
+                pressed: false
             }]
         );
         let (_, e_h) = engine.on_key_event(LogicalKey::H, true, &cfg);
@@ -1071,6 +1134,70 @@ mod tests {
             let _ = engine.tick_hover(0.016);
         }
         assert_eq!(engine.tick_hover(0.016), None);
+    }
+
+    #[test]
+    fn hover_hold_g_drags_ignores_repeat_and_releases_on_exit() {
+        let mut engine = InputEngine::new();
+        let cfg = Config::default();
+        engine.toggle_hover(&cfg);
+
+        // Press G -> emits Left Down once; OS auto-repeat presses are ignored.
+        let (d1, e1) = engine.on_key_event(LogicalKey::G, true, &cfg);
+        assert_eq!(d1, KeyDisposition::Consume);
+        assert_eq!(
+            e1,
+            vec![EngineEffect::SetMouseButton {
+                button: MouseButton::Left,
+                pressed: true
+            }]
+        );
+        let (d_rep, e_rep) = engine.on_key_event(LogicalKey::G, true, &cfg);
+        assert_eq!(d_rep, KeyDisposition::Consume);
+        assert!(e_rep.is_empty());
+
+        // Move while holding G -> MovePointerRelative reports dragging = true.
+        engine.on_key_event(LogicalKey::D, true, &cfg);
+        assert!(matches!(
+            engine.tick_hover(0.05),
+            Some(EngineEffect::MovePointerRelative {
+                dx,
+                dy: _,
+                dragging: true
+            }) if dx > 0.0
+        ));
+
+        // Release G -> emits Left Up; continued movement has dragging = false.
+        let (_, e_up) = engine.on_key_event(LogicalKey::G, false, &cfg);
+        assert_eq!(
+            e_up,
+            vec![EngineEffect::SetMouseButton {
+                button: MouseButton::Left,
+                pressed: false
+            }]
+        );
+        assert!(matches!(
+            engine.tick_hover(0.05),
+            Some(EngineEffect::MovePointerRelative {
+                dragging: false,
+                ..
+            })
+        ));
+
+        // Pressing Esc while still holding G safely releases the left button before exiting.
+        engine.on_key_event(LogicalKey::G, true, &cfg);
+        let (_, e_esc) = engine.on_key_event(LogicalKey::Escape, true, &cfg);
+        assert_eq!(
+            e_esc,
+            vec![
+                EngineEffect::SetMouseButton {
+                    button: MouseButton::Left,
+                    pressed: false
+                },
+                EngineEffect::HoverStateChanged { active: false },
+            ]
+        );
+        assert_eq!(engine.mode(), &AppMode::Idle);
     }
 
     #[test]
