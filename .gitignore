@@ -1,3 +1,21 @@
-# Build artifacts (Cargo output and the locally bundled K2M.app)
+# Build artifacts
 /target/
 /dist/
+*.app/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
+
+# Runtime logs & secrets
+*.log
+.env
+.env.*
+
+# Never commit local design references
+overlayinspiration.png
+overlay inspiration.png
