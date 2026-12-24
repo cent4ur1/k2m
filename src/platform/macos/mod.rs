@@ -647,12 +647,9 @@ fn try_install_event_tap(controller: &Rc<RefCell<RuntimeController>>) {
     });
 }
 
-/// Optional icon loaders — upgraded in Phase 5 once PNG/tray icons are generated.
+/// Loads the embedded 128x128 app icon into the Settings UI.
 fn load_embedded_ui_icon(controller: &Rc<RefCell<RuntimeController>>) {
-    let icon_path = Path::new("assets/icons/linux/128x128/k2m.png");
-    if let Ok(bytes) = std::fs::read(icon_path)
-        && let Ok((w, h, rgba)) = RgbaBuffer::decode_png_straight(&bytes)
-    {
+    if let Some((w, h, rgba)) = crate::icons::decode_app_icon_128() {
         let mut ctrl = controller.borrow_mut();
         let ctx = ctrl.egui_ctx.clone();
         ctrl.settings_state
@@ -661,6 +658,5 @@ fn load_embedded_ui_icon(controller: &Rc<RefCell<RuntimeController>>) {
 }
 
 fn decode_tray_icon() -> Option<(u32, u32, Vec<u8>)> {
-    let bytes = std::fs::read("assets/icons/tray.png").ok()?;
-    RgbaBuffer::decode_png_straight(&bytes).ok()
+    crate::icons::decode_tray_template()
 }

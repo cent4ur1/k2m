@@ -118,9 +118,7 @@ fn render_verification_screenshots(out_dir: &std::path::Path) -> std::io::Result
     let ctx = egui::Context::default();
     let mut renderer = EguiSoftwareRenderer::new();
     let mut state = SettingsState::new(OsKind::current());
-    if let Ok(bytes) = std::fs::read("assets/icons/linux/128x128/k2m.png")
-        && let Ok((iw, ih, rgba)) = RgbaBuffer::decode_png_straight(&bytes)
-    {
+    if let Some((iw, ih, rgba)) = k2m::icons::decode_app_icon_128() {
         state.set_app_icon(&ctx, iw as usize, ih as usize, &rgba);
     }
 
