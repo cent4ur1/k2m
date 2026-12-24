@@ -761,6 +761,40 @@ impl PlatformBackend for WaylandBackend {
         }
     }
 
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
+        if let Some(vp) = &self.state.virtual_pointer {
+            if smooth {
+                vp.axis_source(wl_pointer::AxisSource::Finger);
+                if dy != 0 {
+                    // Wayland vertical axis: negative scrolls up, positive scrolls down.
+                    vp.axis(0, wl_pointer::Axis::VerticalScroll, -f64::from(dy));
+                }
+                if dx != 0 {
+                    vp.axis(0, wl_pointer::Axis::HorizontalScroll, f64::from(dx));
+                }
+            } else {
+                vp.axis_source(wl_pointer::AxisSource::Wheel);
+                if dy != 0 {
+                    vp.axis_discrete(
+                        0,
+                        wl_pointer::Axis::VerticalScroll,
+                        -f64::from(dy) * 15.0,
+                        -dy,
+                    );
+                }
+                if dx != 0 {
+                    vp.axis_discrete(
+                        0,
+                        wl_pointer::Axis::HorizontalScroll,
+                        f64::from(dx) * 15.0,
+                        dx,
+                    );
+                }
+            }
+            vp.frame();
+        }
+    }
+
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>) {
         if let Some(p) = point {
             self.move_pointer(p);
@@ -1174,6 +1208,13 @@ fn apply_wayland_effects(
                     backend.move_pointer_relative(dx, dy);
                 } else if let Some(uinput) = backend.uinput_ptr.as_mut() {
                     uinput.move_relative(dx, dy);
+                }
+            }
+            EngineEffect::Scroll { dx, dy, smooth } => {
+                if backend.state.virtual_pointer.is_some() {
+                    backend.scroll(dx, dy, smooth);
+                } else if let Some(uinput) = backend.uinput_ptr.as_mut() {
+                    uinput.scroll(dx, dy, smooth);
                 }
             }
             EngineEffect::PerformAction { action, point } => {

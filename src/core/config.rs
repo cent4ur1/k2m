@@ -13,6 +13,9 @@ pub const DEFAULT_HOVER_SPEED: f32 = 650.0;
 pub const MIN_HOVER_ACCEL: f32 = 0.0;
 pub const MAX_HOVER_ACCEL: f32 = 10.0;
 pub const DEFAULT_HOVER_ACCEL: f32 = 2.5;
+pub const MIN_SCROLL_SPEED: f32 = 1.0;
+pub const MAX_SCROLL_SPEED: f32 = 20.0;
+pub const DEFAULT_SCROLL_SPEED: f32 = 6.0;
 pub const DEFAULT_FADE_DURATION_MS: u32 = 160;
 
 /// Grid click mode selected on the Actions settings page.
@@ -117,6 +120,10 @@ pub struct Config {
     pub hover_speed_px_per_sec: f32,
     /// Hover mouse acceleration (0.0 = constant speed, up to 10.0 = rapid acceleration while held).
     pub hover_acceleration: f32,
+    /// When true, Space + direction scrolls smoothly like a touchpad; when false, scrolls instantly.
+    pub hover_smooth_scroll: bool,
+    /// Scroll speed multiplier in Hover mode (`1.0..=20.0`).
+    pub hover_scroll_speed: f32,
 }
 
 impl Default for Config {
@@ -138,6 +145,8 @@ impl Default for Config {
             hover_secondary: HoverKeyBindings::default_secondary(),
             hover_speed_px_per_sec: DEFAULT_HOVER_SPEED,
             hover_acceleration: DEFAULT_HOVER_ACCEL,
+            hover_smooth_scroll: true,
+            hover_scroll_speed: DEFAULT_SCROLL_SPEED,
         }
     }
 }
@@ -160,6 +169,13 @@ impl Config {
             self.hover_acceleration = self
                 .hover_acceleration
                 .clamp(MIN_HOVER_ACCEL, MAX_HOVER_ACCEL);
+        }
+        if self.hover_scroll_speed.is_nan() {
+            self.hover_scroll_speed = DEFAULT_SCROLL_SPEED;
+        } else {
+            self.hover_scroll_speed = self
+                .hover_scroll_speed
+                .clamp(MIN_SCROLL_SPEED, MAX_SCROLL_SPEED);
         }
     }
 
@@ -226,6 +242,9 @@ impl Config {
                 )),
                 LogicalKey::Escape => errors.push(format!(
                     "{slot_name} cannot use Esc (reserved for exiting Hover mode)."
+                )),
+                LogicalKey::Space => errors.push(format!(
+                    "{slot_name} cannot use Space (reserved for scroll wheel modifier in Hover mode)."
                 )),
                 LogicalKey::Other => {
                     errors.push(format!("{slot_name} cannot use an unrecognized key."))

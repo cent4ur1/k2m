@@ -365,6 +365,57 @@ impl PlatformBackend for X11Backend {
         let _ = self.conn.flush();
     }
 
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
+        // XTest scroll buttons: 4=up, 5=down, 6=left, 7=right.
+        let v_steps = if smooth {
+            (dy / 16).clamp(-8, 8)
+        } else {
+            dy.clamp(-10, 10)
+        };
+        let h_steps = if smooth {
+            (dx / 16).clamp(-8, 8)
+        } else {
+            dx.clamp(-10, 10)
+        };
+        let emit_btn = |btn: u8, count: i32| {
+            for _ in 0..count.abs() {
+                let _ = xtest::fake_input(
+                    &self.conn,
+                    X11_BUTTON_PRESS,
+                    btn,
+                    x11rb::CURRENT_TIME,
+                    self.root,
+                    0,
+                    0,
+                    0,
+                );
+                let _ = xtest::fake_input(
+                    &self.conn,
+                    X11_BUTTON_RELEASE,
+                    btn,
+                    x11rb::CURRENT_TIME,
+                    self.root,
+                    0,
+                    0,
+                    0,
+                );
+            }
+        };
+        if v_steps > 0 {
+            emit_btn(4, v_steps);
+        } else if v_steps < 0 {
+            emit_btn(5, -v_steps);
+        } else if smooth && dy != 0 {
+            emit_btn(if dy > 0 { 4 } else { 5 }, 1);
+        }
+        if h_steps < 0 {
+            emit_btn(6, -h_steps);
+        } else if h_steps > 0 {
+            emit_btn(7, h_steps);
+        }
+        let _ = self.conn.flush();
+    }
+
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>) {
         if let Some(p) = point {
             self.move_pointer(p);
@@ -821,6 +872,7 @@ fn apply_x11_effects(
             }
             EngineEffect::MovePointer { point } => backend.move_pointer(point),
             EngineEffect::MovePointerRelative { dx, dy } => backend.move_pointer_relative(dx, dy),
+            EngineEffect::Scroll { dx, dy, smooth } => backend.scroll(dx, dy, smooth),
             EngineEffect::PerformAction { action, point } => {
                 backend.perform_mouse_action(action, point);
             }

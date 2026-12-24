@@ -5,7 +5,8 @@ use objc2_app_kit::NSScreen;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGAssociateMouseAndMouseCursorPosition, CGDisplayBounds, CGEvent, CGEventField,
-    CGEventTapLocation, CGEventType, CGMainDisplayID, CGMouseButton, CGWarpMouseCursorPosition,
+    CGEventTapLocation, CGEventType, CGMainDisplayID, CGMouseButton, CGScrollEventUnit,
+    CGWarpMouseCursorPosition,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -123,6 +124,23 @@ pub fn move_pointer_relative(mtm: MainThreadMarker, dx: f64, dy: f64) {
     let nx = (cur.x + dx).clamp(bounds.x, (bounds.x + bounds.width - 1.0).max(bounds.x));
     let ny = (cur.y + dy).clamp(bounds.y, (bounds.y + bounds.height - 1.0).max(bounds.y));
     move_pointer(Point::new(nx, ny));
+}
+
+/// Emits a native CoreGraphics scroll wheel event (`Pixel` for touchpad-like smooth scrolling,
+/// `Line` for instant discrete scrolling). `dy > 0` scrolls up, `dy < 0` scrolls down.
+pub fn scroll(dx: i32, dy: i32, smooth: bool) {
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    let units = if smooth {
+        CGScrollEventUnit::Pixel
+    } else {
+        CGScrollEventUnit::Line
+    };
+    // CoreGraphics: wheel1 > 0 scrolls up; wheel2 > 0 scrolls left (so negate canonical dx).
+    if let Some(ev) = CGEvent::new_scroll_wheel_event2(None, units, 2, dy, -dx, 0) {
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+    }
 }
 
 /// Executes a synthesized mouse action at `point` (or at the current pointer position if `None`).

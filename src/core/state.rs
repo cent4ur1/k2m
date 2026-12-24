@@ -39,13 +39,20 @@ pub struct GridSession {
     pub display: Rect,
 }
 
-/// Active Hover mode state.
+/// Active Hover mode state (pointer motion + Space-held scrolling).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HoverSession {
     pub held: BTreeSet<HoverDirection>,
     pub speed_px_per_sec: f32,
     pub acceleration: f32,
     pub hold_secs: f32,
+    pub space_held: bool,
+    pub smooth_scroll: bool,
+    pub scroll_speed: f32,
+    pub scroll_vel_x: f64,
+    pub scroll_vel_y: f64,
+    pub scroll_rem_x: f64,
+    pub scroll_rem_y: f64,
 }
 
 /// Top-level keyboard control mode.
@@ -81,6 +88,16 @@ pub enum EngineEffect {
     MovePointerRelative {
         dx: f64,
         dy: f64,
+    },
+    /// Scroll wheel action triggered in Hover mode while holding Space + direction.
+    /// Canonical signs: `dy > 0` scrolls UP, `dy < 0` scrolls DOWN,
+    /// `dx < 0` scrolls LEFT, `dx > 0` scrolls RIGHT.
+    /// When `smooth` is true, units are continuous pixels (touchpad-like);
+    /// when `smooth` is false, units are discrete instant wheel lines.
+    Scroll {
+        dx: i32,
+        dy: i32,
+        smooth: bool,
     },
     PerformAction {
         action: MouseAction,
@@ -234,6 +251,13 @@ impl InputEngine {
                     speed_px_per_sec: config.hover_speed_px_per_sec,
                     acceleration: config.hover_acceleration,
                     hold_secs: 0.0,
+                    space_held: false,
+                    smooth_scroll: config.hover_smooth_scroll,
+                    scroll_speed: config.hover_scroll_speed,
+                    scroll_vel_x: 0.0,
+                    scroll_vel_y: 0.0,
+                    scroll_rem_x: 0.0,
+                    scroll_rem_y: 0.0,
                 });
                 effects.push(EngineEffect::HoverStateChanged { active: true });
             }
@@ -243,6 +267,13 @@ impl InputEngine {
                     speed_px_per_sec: config.hover_speed_px_per_sec,
                     acceleration: config.hover_acceleration,
                     hold_secs: 0.0,
+                    space_held: false,
+                    smooth_scroll: config.hover_smooth_scroll,
+                    scroll_speed: config.hover_scroll_speed,
+                    scroll_vel_x: 0.0,
+                    scroll_vel_y: 0.0,
+                    scroll_rem_x: 0.0,
+                    scroll_rem_y: 0.0,
                 });
                 effects.push(EngineEffect::HoverStateChanged { active: true });
             }
@@ -434,20 +465,70 @@ impl InputEngine {
             return (KeyDisposition::Consume, Vec::new());
         }
 
+        if key == LogicalKey::Space {
+            let mut effects = Vec::new();
+            if let AppMode::Hover(hover) = &mut self.mode {
+                let was_held = hover.space_held;
+                hover.space_held = pressed;
+                hover.smooth_scroll = config.hover_smooth_scroll;
+                hover.scroll_speed = config.hover_scroll_speed;
+                if pressed && !was_held {
+                    hover.hold_secs = 0.0;
+                    if !hover.smooth_scroll && !hover.held.is_empty() {
+                        let (sx, sy) = hover_scroll_direction_ints(&hover.held);
+                        if sx != 0 || sy != 0 {
+                            hover.scroll_rem_x = 0.0;
+                            hover.scroll_rem_y = 0.0;
+                            effects.push(EngineEffect::Scroll {
+                                dx: sx,
+                                dy: sy,
+                                smooth: false,
+                            });
+                        }
+                    }
+                } else if !pressed && (!hover.smooth_scroll || !hover.held.is_empty()) {
+                    hover.scroll_vel_x = 0.0;
+                    hover.scroll_vel_y = 0.0;
+                    hover.scroll_rem_x = 0.0;
+                    hover.scroll_rem_y = 0.0;
+                }
+            }
+            return (KeyDisposition::Consume, effects);
+        }
+
         if let Some(dir) = config.hover_direction_for_key(key) {
+            let mut effects = Vec::new();
             if let AppMode::Hover(hover) = &mut self.mode {
                 hover.speed_px_per_sec = config.hover_speed_px_per_sec;
                 hover.acceleration = config.hover_acceleration;
+                hover.smooth_scroll = config.hover_smooth_scroll;
+                hover.scroll_speed = config.hover_scroll_speed;
                 if pressed {
-                    hover.held.insert(dir);
+                    let newly_pressed = hover.held.insert(dir);
+                    if newly_pressed && hover.space_held && !hover.smooth_scroll {
+                        let (sx, sy) = hover_scroll_direction_ints(&hover.held);
+                        if sx != 0 || sy != 0 {
+                            hover.scroll_rem_x = 0.0;
+                            hover.scroll_rem_y = 0.0;
+                            effects.push(EngineEffect::Scroll {
+                                dx: sx,
+                                dy: sy,
+                                smooth: false,
+                            });
+                        }
+                    }
                 } else {
                     hover.held.remove(&dir);
                     if hover.held.is_empty() {
                         hover.hold_secs = 0.0;
+                        if !hover.smooth_scroll {
+                            hover.scroll_rem_x = 0.0;
+                            hover.scroll_rem_y = 0.0;
+                        }
                     }
                 }
             }
-            return (KeyDisposition::Consume, Vec::new());
+            return (KeyDisposition::Consume, effects);
         }
 
         if let Some(action) = key.as_hover_action() {
@@ -468,15 +549,106 @@ impl InputEngine {
         (KeyDisposition::PassThrough, Vec::new())
     }
 
-    /// Advances smooth pointer movement (with optional acceleration ramp) over `dt_secs`.
+    /// Advances Hover pointer movement (with acceleration) OR Space-held scroll wheel over `dt_secs`.
     pub fn tick_hover(&mut self, dt_secs: f32) -> Option<EngineEffect> {
         let AppMode::Hover(hover) = &mut self.mode else {
             return None;
         };
-        if hover.held.is_empty() || dt_secs <= 0.0 || dt_secs.is_nan() {
+        if dt_secs <= 0.0 || dt_secs.is_nan() {
+            return None;
+        }
+        let dt = dt_secs.min(0.1);
+
+        // 1. Scroll wheel mode when Space is held (or smooth touchpad momentum coasting to a stop).
+        let smooth_coasting = !hover.space_held
+            && hover.held.is_empty()
+            && hover.smooth_scroll
+            && (hover.scroll_vel_x.abs() > 4.0 || hover.scroll_vel_y.abs() > 4.0);
+
+        if hover.space_held || smooth_coasting {
+            let (dir_x, dir_y) = if hover.space_held {
+                let (ix, iy) = hover_scroll_direction_ints(&hover.held);
+                (f64::from(ix), f64::from(iy))
+            } else {
+                (0.0, 0.0)
+            };
+
+            if hover.smooth_scroll {
+                // Smooth touchpad-style scrolling: exponential ease-in while held, smooth coast-out on release.
+                let target_px_per_sec = f64::from(hover.scroll_speed) * 140.0;
+                let tx = dir_x * target_px_per_sec;
+                let ty = dir_y * target_px_per_sec;
+                let tau = if dir_x != 0.0 || dir_y != 0.0 {
+                    0.065
+                } else {
+                    0.095
+                };
+                let alpha = 1.0 - (-f64::from(dt) / tau).exp();
+                hover.scroll_vel_x += (tx - hover.scroll_vel_x) * alpha;
+                hover.scroll_vel_y += (ty - hover.scroll_vel_y) * alpha;
+
+                if dir_x == 0.0 && hover.scroll_vel_x.abs() < 4.0 {
+                    hover.scroll_vel_x = 0.0;
+                    hover.scroll_rem_x = 0.0;
+                }
+                if dir_y == 0.0 && hover.scroll_vel_y.abs() < 4.0 {
+                    hover.scroll_vel_y = 0.0;
+                    hover.scroll_rem_y = 0.0;
+                }
+
+                hover.scroll_rem_x += hover.scroll_vel_x * f64::from(dt);
+                hover.scroll_rem_y += hover.scroll_vel_y * f64::from(dt);
+                let dx = hover.scroll_rem_x.trunc() as i32;
+                let dy = hover.scroll_rem_y.trunc() as i32;
+                hover.scroll_rem_x -= f64::from(dx);
+                hover.scroll_rem_y -= f64::from(dy);
+
+                if dx != 0 || dy != 0 {
+                    return Some(EngineEffect::Scroll {
+                        dx,
+                        dy,
+                        smooth: true,
+                    });
+                }
+                return None;
+            } else {
+                // Instant discrete scrolling: zero inertia, stops immediately on key release.
+                hover.scroll_vel_x = 0.0;
+                hover.scroll_vel_y = 0.0;
+                if dir_x == 0.0 && dir_y == 0.0 {
+                    hover.scroll_rem_x = 0.0;
+                    hover.scroll_rem_y = 0.0;
+                    return None;
+                }
+                let lines_per_sec = f64::from(hover.scroll_speed) * 3.0;
+                hover.scroll_rem_x += dir_x * lines_per_sec * f64::from(dt);
+                hover.scroll_rem_y += dir_y * lines_per_sec * f64::from(dt);
+                let dx = hover.scroll_rem_x.trunc() as i32;
+                let dy = hover.scroll_rem_y.trunc() as i32;
+                hover.scroll_rem_x -= f64::from(dx);
+                hover.scroll_rem_y -= f64::from(dy);
+
+                if dx != 0 || dy != 0 {
+                    return Some(EngineEffect::Scroll {
+                        dx,
+                        dy,
+                        smooth: false,
+                    });
+                }
+                return None;
+            }
+        }
+
+        // 2. Normal Hover pointer movement (Space not held).
+        if hover.held.is_empty() {
             hover.hold_secs = 0.0;
             return None;
         }
+        hover.scroll_vel_x = 0.0;
+        hover.scroll_vel_y = 0.0;
+        hover.scroll_rem_x = 0.0;
+        hover.scroll_rem_y = 0.0;
+
         let mut vx: f64 = 0.0;
         let mut vy: f64 = 0.0;
         if hover.held.contains(&HoverDirection::Left) {
@@ -496,7 +668,6 @@ impl InputEngine {
             hover.hold_secs = 0.0;
             return None;
         }
-        let dt = dt_secs.min(0.1);
         let base = f64::from(hover.speed_px_per_sec);
         let accel = f64::from(hover.acceleration.max(0.0));
         let eff_speed = if accel <= 1e-4 {
@@ -514,6 +685,26 @@ impl InputEngine {
             dy: (vy / mag) * dist,
         })
     }
+}
+
+/// Converts held Hover movement directions to canonical scroll sign integers
+/// (`dy > 0` up, `dy < 0` down, `dx < 0` left, `dx > 0` right).
+fn hover_scroll_direction_ints(held: &BTreeSet<HoverDirection>) -> (i32, i32) {
+    let mut sx = 0i32;
+    let mut sy = 0i32;
+    if held.contains(&HoverDirection::Left) {
+        sx -= 1;
+    }
+    if held.contains(&HoverDirection::Right) {
+        sx += 1;
+    }
+    if held.contains(&HoverDirection::Up) {
+        sy += 1;
+    }
+    if held.contains(&HoverDirection::Down) {
+        sy -= 1;
+    }
+    (sx, sy)
 }
 
 #[cfg(test)]
@@ -794,6 +985,92 @@ mod tests {
             _ => panic!("expected move"),
         };
         assert!((restarted - first).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hover_space_plus_direction_scrolls_instant_and_smooth() {
+        // 1. Instant scrolling: immediate notch on press, zero coasting on release.
+        let mut engine = InputEngine::new();
+        let instant_cfg = Config {
+            hover_smooth_scroll: false,
+            hover_scroll_speed: 6.0,
+            ..Config::default()
+        };
+        engine.toggle_hover(&instant_cfg);
+        let (d_sp, _) = engine.on_key_event(LogicalKey::Space, true, &instant_cfg);
+        assert_eq!(d_sp, KeyDisposition::Consume);
+
+        // Up bind (W) scrolls up (dy > 0) immediately without moving the pointer.
+        let (_, eff_up) = engine.on_key_event(LogicalKey::W, true, &instant_cfg);
+        assert_eq!(
+            eff_up,
+            vec![EngineEffect::Scroll {
+                dx: 0,
+                dy: 1,
+                smooth: false
+            }]
+        );
+        // Sustained hold continues scrolling up.
+        assert!(matches!(
+            engine.tick_hover(0.08),
+            Some(EngineEffect::Scroll {
+                dx: 0,
+                dy,
+                smooth: false
+            }) if dy > 0
+        ));
+        // Release W -> instant stop (no coasting).
+        engine.on_key_event(LogicalKey::W, false, &instant_cfg);
+        assert_eq!(engine.tick_hover(0.05), None);
+
+        // Down bind (ArrowDown) scrolls down (dy < 0).
+        let (_, eff_down) = engine.on_key_event(LogicalKey::ArrowDown, true, &instant_cfg);
+        assert_eq!(
+            eff_down,
+            vec![EngineEffect::Scroll {
+                dx: 0,
+                dy: -1,
+                smooth: false
+            }]
+        );
+        engine.on_key_event(LogicalKey::ArrowDown, false, &instant_cfg);
+        engine.on_key_event(LogicalKey::Space, false, &instant_cfg);
+
+        // 2. Smooth scrolling: pixel deltas ease in and smoothly coast down on release.
+        let smooth_cfg = Config {
+            hover_smooth_scroll: true,
+            hover_scroll_speed: 10.0,
+            ..Config::default()
+        };
+        engine.on_key_event(LogicalKey::Space, true, &smooth_cfg);
+        engine.on_key_event(LogicalKey::S, true, &smooth_cfg);
+        let tick1 = engine.tick_hover(0.016);
+        assert!(matches!(
+            tick1,
+            Some(EngineEffect::Scroll {
+                dx: 0,
+                dy,
+                smooth: true
+            }) if dy < 0
+        ));
+        for _ in 0..10 {
+            let _ = engine.tick_hover(0.016);
+        }
+        // Release S while Space still held -> smooth touchpad glide continues decaying cleanly.
+        engine.on_key_event(LogicalKey::S, false, &smooth_cfg);
+        assert!(matches!(
+            engine.tick_hover(0.016),
+            Some(EngineEffect::Scroll {
+                dx: 0,
+                dy,
+                smooth: true
+            }) if dy < 0
+        ));
+        // Eventually decays completely to rest.
+        for _ in 0..80 {
+            let _ = engine.tick_hover(0.016);
+        }
+        assert_eq!(engine.tick_hover(0.016), None);
     }
 
     #[test]

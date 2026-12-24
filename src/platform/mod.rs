@@ -73,6 +73,7 @@ pub trait PlatformBackend {
     fn hide_overlay(&mut self);
     fn move_pointer(&self, point: Point);
     fn move_pointer_relative(&self, dx: f64, dy: f64);
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool);
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>);
     fn set_hover_indicator(&mut self, active: bool);
 }

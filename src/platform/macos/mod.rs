@@ -190,6 +190,10 @@ impl PlatformBackend for MacOsBackend {
         mouse::move_pointer_relative(self.mtm, dx, dy);
     }
 
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
+        mouse::scroll(dx, dy, smooth);
+    }
+
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>) {
         mouse::perform_mouse_action(action, point);
     }
@@ -246,6 +250,9 @@ impl RuntimeController {
                 }
                 EngineEffect::MovePointerRelative { dx, dy } => {
                     self.backend.move_pointer_relative(dx, dy);
+                }
+                EngineEffect::Scroll { dx, dy, smooth } => {
+                    self.backend.scroll(dx, dy, smooth);
                 }
                 EngineEffect::PerformAction { action, point } => {
                     self.backend.perform_mouse_action(action, point);

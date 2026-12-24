@@ -164,6 +164,10 @@ impl UinputPointer {
         let mut rel = AttributeSet::<RelativeAxisType>::new();
         rel.insert(RelativeAxisType::REL_X);
         rel.insert(RelativeAxisType::REL_Y);
+        rel.insert(RelativeAxisType::REL_WHEEL);
+        rel.insert(RelativeAxisType::REL_HWHEEL);
+        rel.insert(RelativeAxisType::REL_WHEEL_HI_RES);
+        rel.insert(RelativeAxisType::REL_HWHEEL_HI_RES);
 
         let abs_info = AbsInfo::new(0, 0, 65535, 0, 0, 1);
         let abs_x = UinputAbsSetup::new(evdev::AbsoluteAxisType::ABS_X, abs_info);
@@ -209,6 +213,44 @@ impl UinputPointer {
             InputEvent::new(EventType::RELATIVE, RelativeAxisType::REL_Y.0, ry),
         ];
         let _ = self.device.emit(&events);
+    }
+
+    pub fn scroll(&mut self, dx: i32, dy: i32, smooth: bool) {
+        let mut events = Vec::new();
+        if smooth {
+            if dy != 0 {
+                events.push(InputEvent::new(
+                    EventType::RELATIVE,
+                    RelativeAxisType::REL_WHEEL_HI_RES.0,
+                    dy.saturating_mul(10),
+                ));
+            }
+            if dx != 0 {
+                events.push(InputEvent::new(
+                    EventType::RELATIVE,
+                    RelativeAxisType::REL_HWHEEL_HI_RES.0,
+                    dx.saturating_mul(10),
+                ));
+            }
+        } else {
+            if dy != 0 {
+                events.push(InputEvent::new(
+                    EventType::RELATIVE,
+                    RelativeAxisType::REL_WHEEL.0,
+                    dy,
+                ));
+            }
+            if dx != 0 {
+                events.push(InputEvent::new(
+                    EventType::RELATIVE,
+                    RelativeAxisType::REL_HWHEEL.0,
+                    dx,
+                ));
+            }
+        }
+        if !events.is_empty() {
+            let _ = self.device.emit(&events);
+        }
     }
 
     pub fn perform_action(&mut self, action: MouseAction, point: Option<Point>, display: Rect) {

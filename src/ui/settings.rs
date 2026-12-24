@@ -4,8 +4,8 @@ use egui::epaint::{Mesh, Vertex};
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 
 use crate::core::config::{
-    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_SPEED, MIN_HOVER_ACCEL,
-    MIN_HOVER_SPEED,
+    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_SPEED, MAX_SCROLL_SPEED,
+    MIN_HOVER_ACCEL, MIN_HOVER_SPEED, MIN_SCROLL_SPEED,
 };
 use crate::core::grid::{
     COLUMN_COUNT, COLUMN_LABELS, MAX_OPACITY, MIN_OPACITY, Rgb, overlay_alphas, resolve_column_tint,
@@ -321,7 +321,7 @@ impl SettingsState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.active_tab {
                         SettingsTab::General => {
-                            self.render_general(ui, config, capabilities, &mut actions);
+                            self.render_general(ui, config, &mut actions);
                         }
                         SettingsTab::Appearance => {
                             self.render_appearance(ui, config, &mut actions);
@@ -345,7 +345,6 @@ impl SettingsState {
         &mut self,
         ui: &mut Ui,
         config: &mut Config,
-        capabilities: &CapabilityReport,
         actions: &mut Vec<SettingsAction>,
     ) {
         section_header(
@@ -404,15 +403,6 @@ impl SettingsState {
                 });
             }
         });
-
-        if let Some(note) = &capabilities.workspace_note {
-            ui.add_space(10.0);
-            card(ui, |ui| {
-                ui.label(RichText::new("Tiling Window Managers").strong());
-                ui.add_space(4.0);
-                ui.label(RichText::new(note).small().color(theme::TEXT_SECONDARY));
-            });
-        }
     }
 
     fn render_appearance(
@@ -983,7 +973,7 @@ impl SettingsState {
             ui.label(
                 RichText::new(
                     "Tap the Hover hotkey to enter; tap again or press Esc to leave. \
-                     Hold a direction key to move smoothly; release to stop. G left-clicks, H right-clicks.",
+                     Hold a direction key to move; hold Space + direction key to scroll. G left-clicks, H right-clicks.",
                 )
                 .small()
                 .color(theme::TEXT_SECONDARY),
@@ -1055,6 +1045,51 @@ impl SettingsState {
                             "Medium"
                         } else {
                             "High"
+                        };
+                        ui.label(RichText::new(hint).small().color(theme::TEXT_MUTED));
+                    });
+                    ui.end_row();
+
+                    ui.label("Smooth scroll:");
+                    ui.horizontal(|ui| {
+                        let mode_label = if config.hover_smooth_scroll {
+                            "Smooth (touchpad-style)"
+                        } else {
+                            "Instant"
+                        };
+                        if ui
+                            .checkbox(&mut config.hover_smooth_scroll, mode_label)
+                            .changed()
+                        {
+                            actions.push(SettingsAction::ConfigChanged);
+                        }
+                        ui.label(
+                            RichText::new("Hold Space + movement key")
+                                .small()
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                    ui.end_row();
+
+                    ui.label("Scroll speed:");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().slider_width = 220.0;
+                        let slider = egui::Slider::new(
+                            &mut config.hover_scroll_speed,
+                            MIN_SCROLL_SPEED..=MAX_SCROLL_SPEED,
+                        )
+                        .step_by(0.5)
+                        .fixed_decimals(1);
+                        if ui.add(slider).changed() {
+                            config.sanitize();
+                            actions.push(SettingsAction::ConfigChanged);
+                        }
+                        let hint = if config.hover_scroll_speed < 4.5 {
+                            "Slow"
+                        } else if config.hover_scroll_speed < 11.0 {
+                            "Medium"
+                        } else {
+                            "Fast"
                         };
                         ui.label(RichText::new(hint).small().color(theme::TEXT_MUTED));
                     });
