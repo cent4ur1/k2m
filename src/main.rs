@@ -34,6 +34,29 @@ fn main() {
             "--settings" => {
                 options.open_settings_immediately = true;
             }
+            "--trigger" => {
+                if let Some(cmd) = args.get(i + 1) {
+                    #[cfg(target_os = "linux")]
+                    {
+                        if let Err(err) = k2m::platform::linux::ipc::send_trigger(cmd) {
+                            eprintln!("{err}");
+                            std::process::exit(1);
+                        }
+                        return;
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let _ = cmd;
+                        eprintln!("--trigger IPC is used on Linux (Wayland/X11) sessions.");
+                        std::process::exit(2);
+                    }
+                } else {
+                    eprintln!(
+                        "--trigger requires a command: grid | quick-left | quick-right | hover | settings"
+                    );
+                    std::process::exit(2);
+                }
+            }
             "--render-screenshots" => {
                 if let Some(dir) = args.get(i + 1) {
                     screenshot_dir = Some(PathBuf::from(dir));
@@ -77,6 +100,7 @@ fn print_help() {
          OPTIONS:\n\
          \t--hidden                     Start hidden in the menu bar / system tray\n\
          \t--settings                   Open the Settings window on launch\n\
+         \t--trigger <CMD>              Trigger a running Linux instance (grid|quick-left|quick-right|hover|settings)\n\
          \t--render-screenshots <DIR>   Render overlay and Settings PNGs for visual inspection\n\
          \t-V, --version                Print version information\n\
          \t-h, --help                   Print this help message",

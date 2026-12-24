@@ -8,6 +8,8 @@ use crate::core::keys::MouseAction;
 use crate::core::logging::AppLogger;
 use crate::core::state::GridSession;
 
+pub mod keymaps;
+
 #[cfg(target_os = "macos")]
 pub mod macos;
 
