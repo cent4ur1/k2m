@@ -23,25 +23,36 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
-  build-and-test:
+  macos:
+    name: macOS (ARM64 & x64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          components: clippy
+
+      - name: Clippy & tests (ARM64)
+        run: |
+          cargo clippy --target aarch64-apple-darwin --all-targets -- -D warnings
+          cargo test --target aarch64-apple-darwin
+
+      - name: Build macOS ARM64 app bundle
+        run: bash scripts/build-macos.sh --target aarch64-apple-darwin
+
+      - name: Clippy & build macOS x64 app bundle
+        run: |
+          cargo clippy --target x86_64-apple-darwin --all-targets -- -D warnings
+          bash scripts/build-macos.sh --target x86_64-apple-darwin
+
+  linux-and-windows:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: macOS ARM64 (aarch64-apple-darwin)
-            os: macos-latest
-            target: aarch64-apple-darwin
-            run_tests: true
-            script: bash scripts/build-macos.sh --target aarch64-apple-darwin
-
-          - name: macOS x64 (x86_64-apple-darwin)
-            os: macos-latest
-            target: x86_64-apple-darwin
-            run_tests: false
-            script: bash scripts/build-macos.sh --target x86_64-apple-darwin
-
           - name: Linux x64 — Untested Preview (x86_64-unknown-linux-gnu)
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
