@@ -17,7 +17,7 @@ jobs:
     name: Rustfmt
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -31,13 +31,13 @@ jobs:
       matrix:
         include:
           - name: macOS ARM64 (aarch64-apple-darwin)
-            os: macos-14
+            os: macos-latest
             target: aarch64-apple-darwin
             run_tests: true
             script: bash scripts/build-macos.sh --target aarch64-apple-darwin
 
           - name: macOS x64 (x86_64-apple-darwin)
-            os: macos-14
+            os: macos-latest
             target: x86_64-apple-darwin
             run_tests: false
             script: bash scripts/build-macos.sh --target x86_64-apple-darwin
@@ -67,7 +67,7 @@ jobs:
             script: pwsh -File scripts/build-windows.ps1 -Target aarch64-pc-windows-msvc
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
