@@ -1112,6 +1112,9 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
         if let Some(eff) = engine.tick_overlay_delay(dt) {
             apply_wayland_effects(&mut backend, &config, &logger, vec![eff]);
         }
+        if let Some(eff) = engine.tick_hover_delay(dt) {
+            apply_wayland_effects(&mut backend, &config, &logger, vec![eff]);
+        }
         backend.tick_fade(&config);
         let hover_eff = engine.tick_hover(dt);
         if !hover_eff.is_empty() {

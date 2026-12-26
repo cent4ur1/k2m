@@ -40,7 +40,7 @@
 - Press `Backspace` to step back one selection, or `Esc` to close the overlay.
 
 ### 3. Hover Mode
-- Separate continuous pointer mode with its own solo-tap hotkey (default: **Left Option** / **Left Alt**). Tap to enter; tap again or press `Esc` to leave.
+- Separate continuous pointer mode with its own solo-tap hotkey (default: **Left Option** / **Left Alt**) and configurable **activation delay** (`0–1000 ms`, instant by default). Tap to enter; tap again or press `Esc` to leave.
 - Pointer moves smoothly while a direction key is held (with adjustable **Pointer speed** and **Mouse acceleration** sliders) and stops immediately upon release.
 - Hold **Space** + any Hover movement key to scroll (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth glide vs. instant wheel steps) and a **Scroll speed** slider.
 - `G` left-clicks (hold `G` while moving to drag-click), `H` right-clicks, and `B` middle-clicks while staying in Hover mode.

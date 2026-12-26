@@ -625,8 +625,11 @@ impl RuntimeController {
         let dt = now.duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
 
-        // 1. Show delayed Grid overlay once its pop-up timer expires.
+        // 1. Show delayed Grid overlay or activate delayed Hover mode once timers expire.
         if let Some(effect) = self.engine.tick_overlay_delay(dt) {
+            self.apply_effects(vec![effect]);
+        }
+        if let Some(effect) = self.engine.tick_hover_delay(dt) {
             self.apply_effects(vec![effect]);
         }
 

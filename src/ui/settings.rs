@@ -4,8 +4,9 @@ use egui::epaint::{Mesh, Vertex};
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 
 use crate::core::config::{
-    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_SPEED, MAX_OVERLAY_DELAY_MS,
-    MAX_SCROLL_SPEED, MIN_HOVER_ACCEL, MIN_HOVER_SPEED, MIN_OVERLAY_DELAY_MS, MIN_SCROLL_SPEED,
+    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_DELAY_MS, MAX_HOVER_SPEED,
+    MAX_OVERLAY_DELAY_MS, MAX_SCROLL_SPEED, MIN_HOVER_ACCEL, MIN_HOVER_DELAY_MS, MIN_HOVER_SPEED,
+    MIN_OVERLAY_DELAY_MS, MIN_SCROLL_SPEED,
 };
 use crate::core::grid::{
     COLUMN_COUNT, COLUMN_LABELS, MAX_OPACITY, MIN_OPACITY, Rgb, overlay_alphas, resolve_column_tint,
@@ -1295,6 +1296,25 @@ impl SettingsState {
                             .changed()
                         {
                             actions.push(SettingsAction::ConfigChanged);
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label("Activation delay:");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().slider_width = 220.0;
+                        let slider = egui::Slider::new(
+                            &mut config.hover_delay_ms,
+                            MIN_HOVER_DELAY_MS..=MAX_HOVER_DELAY_MS,
+                        )
+                        .suffix(" ms")
+                        .step_by(10.0);
+                        if ui.add(slider).changed() {
+                            config.sanitize();
+                            actions.push(SettingsAction::ConfigChanged);
+                        }
+                        if config.hover_delay_ms == 0 {
+                            ui.label(RichText::new("Instant").small().color(theme::TEXT_MUTED));
                         }
                     });
                     ui.end_row();

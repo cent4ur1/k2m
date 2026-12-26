@@ -20,6 +20,9 @@ pub const DEFAULT_FADE_DURATION_MS: u32 = 160;
 pub const MIN_OVERLAY_DELAY_MS: u32 = 0;
 pub const MAX_OVERLAY_DELAY_MS: u32 = 1000;
 pub const DEFAULT_OVERLAY_DELAY_MS: u32 = 0;
+pub const MIN_HOVER_DELAY_MS: u32 = 0;
+pub const MAX_HOVER_DELAY_MS: u32 = 1000;
+pub const DEFAULT_HOVER_DELAY_MS: u32 = 0;
 
 /// Grid click mode selected on the Actions settings page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +124,8 @@ pub struct Config {
     pub overlay_delay_ms: u32,
     pub quick_modifier_family: ModifierFamily,
     pub hover_hotkey: ModifierKey,
+    /// Delay in milliseconds (`0..=1000`) before activating Hover mode after tapping its hotkey.
+    pub hover_delay_ms: u32,
     /// When true, displays a small grey "Hover Mode" box at the top center of the active display.
     pub hover_show_indicator: bool,
     pub hover_primary: HoverKeyBindings,
@@ -150,6 +155,7 @@ impl Default for Config {
             overlay_delay_ms: DEFAULT_OVERLAY_DELAY_MS,
             quick_modifier_family: ModifierFamily::Command,
             hover_hotkey: ModifierKey::LeftOption,
+            hover_delay_ms: DEFAULT_HOVER_DELAY_MS,
             hover_show_indicator: true,
             hover_primary: HoverKeyBindings::default_primary(),
             hover_secondary: HoverKeyBindings::default_secondary(),
@@ -169,6 +175,9 @@ impl Config {
         self.overlay_delay_ms = self
             .overlay_delay_ms
             .clamp(MIN_OVERLAY_DELAY_MS, MAX_OVERLAY_DELAY_MS);
+        self.hover_delay_ms = self
+            .hover_delay_ms
+            .clamp(MIN_HOVER_DELAY_MS, MAX_HOVER_DELAY_MS);
         if self.hover_speed_px_per_sec.is_nan() {
             self.hover_speed_px_per_sec = DEFAULT_HOVER_SPEED;
         } else {
@@ -539,6 +548,7 @@ mod tests {
             click_mode: ClickMode::Quick,
             fade_in_enabled: false,
             overlay_delay_ms: 450,
+            hover_delay_ms: 300,
             hover_show_indicator: false,
             ..Config::default()
         };
@@ -555,9 +565,11 @@ mod tests {
     fn sanitize_clamps_overlay_delay() {
         let mut cfg = Config {
             overlay_delay_ms: 2500,
+            hover_delay_ms: 5000,
             ..Config::default()
         };
         cfg.sanitize();
         assert_eq!(cfg.overlay_delay_ms, MAX_OVERLAY_DELAY_MS);
+        assert_eq!(cfg.hover_delay_ms, MAX_HOVER_DELAY_MS);
     }
 }

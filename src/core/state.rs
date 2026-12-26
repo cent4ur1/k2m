@@ -147,6 +147,13 @@ struct PendingOverlayShow {
     animate_fade: bool,
 }
 
+/// Pending delayed Hover mode activation countdown managed purely inside `InputEngine`.
+#[derive(Debug, Clone, PartialEq)]
+struct PendingHoverActivate {
+    remaining_secs: f32,
+    session: HoverSession,
+}
+
 /// Pure, deterministic state machine coordinating solo-tap detection, Grid mode, and Hover mode.
 #[derive(Debug, Clone, Default)]
 pub struct InputEngine {
@@ -154,6 +161,7 @@ pub struct InputEngine {
     tap_detector: SoloTapDetector,
     suspended_for_capture: bool,
     pending_overlay: Option<PendingOverlayShow>,
+    pending_hover: Option<PendingHoverActivate>,
 }
 
 impl InputEngine {
@@ -171,6 +179,10 @@ impl InputEngine {
 
     pub fn has_pending_overlay(&self) -> bool {
         self.pending_overlay.is_some()
+    }
+
+    pub fn has_pending_hover(&self) -> bool {
+        self.pending_hover.is_some()
     }
 
     pub fn is_hover_moving(&self) -> bool {
@@ -243,6 +255,7 @@ impl InputEngine {
         active_display: Rect,
         config: &Config,
     ) -> Vec<EngineEffect> {
+        self.pending_hover = None;
         let mut effects = Vec::new();
         match &self.mode {
             AppMode::Grid(current) if current.intent == intent => {
@@ -303,6 +316,10 @@ impl InputEngine {
     /// Explicitly toggles Hover mode on or off.
     pub fn toggle_hover(&mut self, config: &Config) -> Vec<EngineEffect> {
         let mut effects = Vec::new();
+        if self.pending_hover.take().is_some() {
+            // Tapping the Hover hotkey again during the activation delay cancels activation.
+            return effects;
+        }
         match &self.mode {
             AppMode::Hover(hover) => {
                 if hover.left_button_held {
@@ -314,53 +331,49 @@ impl InputEngine {
                 emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
                 self.mode = AppMode::Idle;
                 effects.push(EngineEffect::HoverStateChanged { active: false });
+                return effects;
             }
             AppMode::Grid(_) => {
                 let was_pending = self.pending_overlay.take().is_some();
+                self.mode = AppMode::Idle;
                 if !was_pending {
                     effects.push(EngineEffect::HideOverlay);
                 }
-                self.mode = AppMode::Hover(HoverSession {
-                    held: BTreeSet::new(),
-                    speed_px_per_sec: config.hover_speed_px_per_sec,
-                    acceleration: config.hover_acceleration,
-                    hold_secs: 0.0,
-                    left_button_held: false,
-                    space_held: false,
-                    smooth_scroll: config.hover_smooth_scroll,
-                    scroll_speed: config.hover_scroll_speed,
-                    scroll_vel_x: 0.0,
-                    scroll_vel_y: 0.0,
-                    scroll_rem_x: 0.0,
-                    scroll_rem_y: 0.0,
-                    scroll_gesture: SmoothScrollGesture::Idle,
-                });
-                effects.push(EngineEffect::HoverStateChanged { active: true });
             }
-            AppMode::Idle => {
-                self.mode = AppMode::Hover(HoverSession {
-                    held: BTreeSet::new(),
-                    speed_px_per_sec: config.hover_speed_px_per_sec,
-                    acceleration: config.hover_acceleration,
-                    hold_secs: 0.0,
-                    left_button_held: false,
-                    space_held: false,
-                    smooth_scroll: config.hover_smooth_scroll,
-                    scroll_speed: config.hover_scroll_speed,
-                    scroll_vel_x: 0.0,
-                    scroll_vel_y: 0.0,
-                    scroll_rem_x: 0.0,
-                    scroll_rem_y: 0.0,
-                    scroll_gesture: SmoothScrollGesture::Idle,
-                });
-                effects.push(EngineEffect::HoverStateChanged { active: true });
-            }
+            AppMode::Idle => {}
+        }
+
+        let session = HoverSession {
+            held: BTreeSet::new(),
+            speed_px_per_sec: config.hover_speed_px_per_sec,
+            acceleration: config.hover_acceleration,
+            hold_secs: 0.0,
+            left_button_held: false,
+            space_held: false,
+            smooth_scroll: config.hover_smooth_scroll,
+            scroll_speed: config.hover_scroll_speed,
+            scroll_vel_x: 0.0,
+            scroll_vel_y: 0.0,
+            scroll_rem_x: 0.0,
+            scroll_rem_y: 0.0,
+            scroll_gesture: SmoothScrollGesture::Idle,
+        };
+
+        if config.hover_delay_ms > 0 {
+            self.pending_hover = Some(PendingHoverActivate {
+                remaining_secs: config.hover_delay_ms as f32 / 1000.0,
+                session,
+            });
+        } else {
+            self.mode = AppMode::Hover(session);
+            effects.push(EngineEffect::HoverStateChanged { active: true });
         }
         effects
     }
 
     /// Cancels whichever mode is currently active and returns to Idle.
     pub fn cancel(&mut self) -> Vec<EngineEffect> {
+        self.pending_hover = None;
         let mut effects = Vec::new();
         match &self.mode {
             AppMode::Idle => {
@@ -409,6 +422,24 @@ impl InputEngine {
         None
     }
 
+    /// Advances the Hover mode activation delay timer by `dt_secs`, entering Hover mode
+    /// and returning `HoverStateChanged { active: true }` once the delay elapses.
+    pub fn tick_hover_delay(&mut self, dt_secs: f32) -> Option<EngineEffect> {
+        let pending = self.pending_hover.as_mut()?;
+        if dt_secs <= 0.0 || !dt_secs.is_finite() {
+            return None;
+        }
+        pending.remaining_secs -= dt_secs;
+        if pending.remaining_secs <= 0.0 {
+            let pending = self.pending_hover.take()?;
+            if matches!(self.mode, AppMode::Idle) {
+                self.mode = AppMode::Hover(pending.session);
+                return Some(EngineEffect::HoverStateChanged { active: true });
+            }
+        }
+        None
+    }
+
     /// Processes a non-modifier key down/up event.
     pub fn on_key_event(
         &mut self,
@@ -424,7 +455,12 @@ impl InputEngine {
         }
 
         match &mut self.mode {
-            AppMode::Idle => (KeyDisposition::PassThrough, Vec::new()),
+            AppMode::Idle => {
+                if pressed && key == LogicalKey::Escape {
+                    self.pending_hover = None;
+                }
+                (KeyDisposition::PassThrough, Vec::new())
+            }
             AppMode::Grid(_) => self.handle_grid_key(key, pressed),
             AppMode::Hover(_) => self.handle_hover_key(key, pressed, config),
         }
@@ -1583,5 +1619,55 @@ mod tests {
         assert!(e_cancel.is_empty());
         assert_eq!(engine.tick_overlay_delay(0.50), None);
         assert_eq!(engine.mode(), &AppMode::Idle);
+    }
+
+    #[test]
+    fn hover_activation_delay_waits_and_cancels_cleanly() {
+        let mut engine = InputEngine::new();
+        let cfg = Config {
+            hover_delay_ms: 350,
+            ..Config::default()
+        };
+
+        // Tap Hover hotkey -> queued, still Idle until 350 ms elapses.
+        let eff = engine.toggle_hover(&cfg);
+        assert!(eff.is_empty());
+        assert!(engine.has_pending_hover());
+        assert_eq!(engine.mode(), &AppMode::Idle);
+
+        // Partial tick does not activate yet.
+        assert_eq!(engine.tick_hover_delay(0.20), None);
+        assert!(engine.has_pending_hover());
+        assert_eq!(engine.mode(), &AppMode::Idle);
+
+        // Remaining tick activates Hover mode.
+        assert_eq!(
+            engine.tick_hover_delay(0.20),
+            Some(EngineEffect::HoverStateChanged { active: true })
+        );
+        assert!(!engine.has_pending_hover());
+        assert!(matches!(engine.mode(), AppMode::Hover(_)));
+
+        // Exiting Hover mode is immediate (never delayed).
+        assert_eq!(
+            engine.toggle_hover(&cfg),
+            vec![EngineEffect::HoverStateChanged { active: false }]
+        );
+        assert_eq!(engine.mode(), &AppMode::Idle);
+
+        // Tapping Hover hotkey again during the delay cancels pending activation.
+        assert!(engine.toggle_hover(&cfg).is_empty());
+        assert!(engine.has_pending_hover());
+        assert!(engine.toggle_hover(&cfg).is_empty());
+        assert!(!engine.has_pending_hover());
+        assert_eq!(engine.tick_hover_delay(0.50), None);
+        assert_eq!(engine.mode(), &AppMode::Idle);
+
+        // Pressing Esc during the delay cancels pending activation without consuming Esc.
+        assert!(engine.toggle_hover(&cfg).is_empty());
+        let (disp, _) = engine.on_key_event(LogicalKey::Escape, true, &cfg);
+        assert_eq!(disp, KeyDisposition::PassThrough);
+        assert!(!engine.has_pending_hover());
+        assert_eq!(engine.tick_hover_delay(0.50), None);
     }
 }

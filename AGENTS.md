@@ -106,7 +106,7 @@ k2m/
 - **Navigation**: `Backspace` steps back one selection; `Esc` closes the overlay.
 
 ### 3. Hover Mode
-- Separate mode with its own solo-tap hotkey (default: **Left Option** / Left Alt). Tap to enter; tap again or press `Esc` to leave.
+- Separate mode with its own solo-tap hotkey (default: **Left Option** / Left Alt) and configurable `0–1000 ms` activation delay (`hover_delay_ms`, default `0 ms`). Tap to enter; tap again or press `Esc` to leave (exiting is always immediate).
 - Holding a direction key moves the pointer smoothly (with configurable **Pointer speed** and **Mouse acceleration** sliders); releasing stops movement and resets acceleration immediately.
 - Holding `Space` + a movement key acts as the scroll wheel (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth pixels vs. instant wheel steps) and a **Scroll speed** slider.
 - `G` presses/releases the left mouse button (tap to left-click, hold `G` while moving to drag-click); `H` performs a right-click; `B` performs a middle-click (remaining in Hover mode).

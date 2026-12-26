@@ -949,6 +949,9 @@ unsafe extern "system" fn settings_wnd_proc(
                     if let Some(eff) = rt.engine.tick_overlay_delay(dt) {
                         rt.apply_effects(vec![eff]);
                     }
+                    if let Some(eff) = rt.engine.tick_hover_delay(dt) {
+                        rt.apply_effects(vec![eff]);
+                    }
                     rt.backend.tick_fade();
                     let hover_eff = rt.engine.tick_hover(dt);
                     if !hover_eff.is_empty() {
