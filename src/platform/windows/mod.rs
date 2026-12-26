@@ -56,7 +56,7 @@ use crate::core::grid::{Point, Rect, fade_in_factor};
 use crate::core::keys::{MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
-    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
+    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition, ScrollPhase,
 };
 use crate::platform::keymaps::{windows_vk_to_logical, windows_vk_to_modifier};
 use crate::platform::{
@@ -426,7 +426,10 @@ impl PlatformBackend for WindowsBackend {
         send_mouse_flag(flags);
     }
 
-    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool, _phase: ScrollPhase) {
+        if dx == 0 && dy == 0 {
+            return;
+        }
         let scale = if smooth { 6 } else { WHEEL_DELTA as i32 };
         if dy != 0 {
             send_wheel(MOUSEEVENTF_WHEEL, dy.saturating_mul(scale));
@@ -644,8 +647,13 @@ impl WinRuntime {
                 EngineEffect::SetMouseButton { button, pressed } => {
                     self.backend.set_mouse_button(button, pressed);
                 }
-                EngineEffect::Scroll { dx, dy, smooth } => {
-                    self.backend.scroll(dx, dy, smooth);
+                EngineEffect::Scroll {
+                    dx,
+                    dy,
+                    smooth,
+                    phase,
+                } => {
+                    self.backend.scroll(dx, dy, smooth, phase);
                 }
                 EngineEffect::PerformAction { action, point } => {
                     self.backend.perform_mouse_action(action, point);
@@ -942,8 +950,9 @@ unsafe extern "system" fn settings_wnd_proc(
                         rt.apply_effects(vec![eff]);
                     }
                     rt.backend.tick_fade();
-                    if let Some(eff) = rt.engine.tick_hover(dt) {
-                        rt.apply_effects(vec![eff]);
+                    let hover_eff = rt.engine.tick_hover(dt);
+                    if !hover_eff.is_empty() {
+                        rt.apply_effects(hover_eff);
                     }
                     rt.backend.sync_hover_badge_monitor();
                 }

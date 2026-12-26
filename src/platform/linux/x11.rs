@@ -26,7 +26,7 @@ use crate::core::grid::{Point, Rect, fade_in_factor};
 use crate::core::keys::{MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
-    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
+    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition, ScrollPhase,
 };
 use crate::platform::keymaps::{x11_keycode_to_logical, x11_keycode_to_modifier};
 use crate::platform::linux::ipc::{self, IpcCommand};
@@ -460,7 +460,10 @@ impl PlatformBackend for X11Backend {
         let _ = self.conn.flush();
     }
 
-    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool, _phase: ScrollPhase) {
+        if dx == 0 && dy == 0 {
+            return;
+        }
         // XTest scroll buttons: 4=up, 5=down, 6=left, 7=right.
         let v_steps = if smooth {
             (dy / 16).clamp(-8, 8)
@@ -839,8 +842,9 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
             apply_x11_effects(&mut backend, &config, &logger, vec![eff]);
         }
         backend.tick_fade(&config);
-        if let Some(eff) = engine.tick_hover(dt) {
-            apply_x11_effects(&mut backend, &config, &logger, vec![eff]);
+        let hover_eff = engine.tick_hover(dt);
+        if !hover_eff.is_empty() {
+            apply_x11_effects(&mut backend, &config, &logger, hover_eff);
         }
         backend.sync_hover_badge_monitor();
 
@@ -986,7 +990,12 @@ fn apply_x11_effects(
             EngineEffect::SetMouseButton { button, pressed } => {
                 backend.set_mouse_button(button, pressed);
             }
-            EngineEffect::Scroll { dx, dy, smooth } => backend.scroll(dx, dy, smooth),
+            EngineEffect::Scroll {
+                dx,
+                dy,
+                smooth,
+                phase,
+            } => backend.scroll(dx, dy, smooth, phase),
             EngineEffect::PerformAction { action, point } => {
                 backend.perform_mouse_action(action, point);
             }

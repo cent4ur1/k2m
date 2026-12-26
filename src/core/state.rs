@@ -41,6 +41,26 @@ pub struct GridSession {
     pub display: Rect,
 }
 
+/// Touchpad-style gesture phase for smooth scrolling (`None` for instant wheel steps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollPhase {
+    None,
+    Began,
+    Changed,
+    Ended,
+    MomentumBegan,
+    MomentumChanged,
+    MomentumEnded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SmoothScrollGesture {
+    #[default]
+    Idle,
+    Active,
+    Momentum,
+}
+
 /// Active Hover mode state (pointer motion + Space-held scrolling).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HoverSession {
@@ -56,6 +76,7 @@ pub struct HoverSession {
     pub scroll_vel_y: f64,
     pub scroll_rem_x: f64,
     pub scroll_rem_y: f64,
+    pub scroll_gesture: SmoothScrollGesture,
 }
 
 /// Top-level keyboard control mode.
@@ -102,12 +123,13 @@ pub enum EngineEffect {
     /// Scroll wheel action triggered in Hover mode while holding Space + direction.
     /// Canonical signs: `dy > 0` scrolls UP, `dy < 0` scrolls DOWN,
     /// `dx < 0` scrolls LEFT, `dx > 0` scrolls RIGHT.
-    /// When `smooth` is true, units are continuous pixels (touchpad-like);
-    /// when `smooth` is false, units are discrete instant wheel lines.
+    /// When `smooth` is true, units are continuous pixels with authentic trackpad gesture `phase`;
+    /// when `smooth` is false, units are discrete instant wheel lines (`ScrollPhase::None`).
     Scroll {
         dx: i32,
         dy: i32,
         smooth: bool,
+        phase: ScrollPhase,
     },
     PerformAction {
         action: MouseAction,
@@ -251,6 +273,7 @@ impl InputEngine {
                         pressed: false,
                     });
                 }
+                emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
             AppMode::Idle => {}
@@ -288,6 +311,7 @@ impl InputEngine {
                         pressed: false,
                     });
                 }
+                emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
                 self.mode = AppMode::Idle;
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
@@ -309,6 +333,7 @@ impl InputEngine {
                     scroll_vel_y: 0.0,
                     scroll_rem_x: 0.0,
                     scroll_rem_y: 0.0,
+                    scroll_gesture: SmoothScrollGesture::Idle,
                 });
                 effects.push(EngineEffect::HoverStateChanged { active: true });
             }
@@ -326,6 +351,7 @@ impl InputEngine {
                     scroll_vel_y: 0.0,
                     scroll_rem_x: 0.0,
                     scroll_rem_y: 0.0,
+                    scroll_gesture: SmoothScrollGesture::Idle,
                 });
                 effects.push(EngineEffect::HoverStateChanged { active: true });
             }
@@ -354,6 +380,7 @@ impl InputEngine {
                         pressed: false,
                     });
                 }
+                emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
                 self.mode = AppMode::Idle;
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
@@ -571,10 +598,13 @@ impl InputEngine {
                                 dx: sx,
                                 dy: sy,
                                 smooth: false,
+                                phase: ScrollPhase::None,
                             });
                         }
                     }
                 } else if !pressed && (!hover.smooth_scroll || !hover.held.is_empty()) {
+                    emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
+                    hover.scroll_gesture = SmoothScrollGesture::Idle;
                     hover.scroll_vel_x = 0.0;
                     hover.scroll_vel_y = 0.0;
                     hover.scroll_rem_x = 0.0;
@@ -602,6 +632,7 @@ impl InputEngine {
                                 dx: sx,
                                 dy: sy,
                                 smooth: false,
+                                phase: ScrollPhase::None,
                             });
                         }
                     }
@@ -661,20 +692,22 @@ impl InputEngine {
     }
 
     /// Advances Hover pointer movement (with acceleration) OR Space-held scroll wheel over `dt_secs`.
-    pub fn tick_hover(&mut self, dt_secs: f32) -> Option<EngineEffect> {
+    pub fn tick_hover(&mut self, dt_secs: f32) -> Vec<EngineEffect> {
         let AppMode::Hover(hover) = &mut self.mode else {
-            return None;
+            return Vec::new();
         };
         if dt_secs <= 0.0 || dt_secs.is_nan() {
-            return None;
+            return Vec::new();
         }
         let dt = dt_secs.min(0.1);
+        let mut effects = Vec::new();
 
-        // 1. Scroll wheel mode when Space is held (or smooth touchpad momentum coasting to a stop).
+        // 1. Scroll wheel mode when Space is held (or smooth trackpad momentum gliding to rest).
+        let coasting_vel = hover.scroll_vel_x.abs() > 2.0 || hover.scroll_vel_y.abs() > 2.0;
         let smooth_coasting = !hover.space_held
             && hover.held.is_empty()
             && hover.smooth_scroll
-            && (hover.scroll_vel_x.abs() > 1.5 || hover.scroll_vel_y.abs() > 1.5);
+            && (coasting_vel || hover.scroll_gesture != SmoothScrollGesture::Idle);
 
         if hover.space_held || smooth_coasting {
             let (dir_x, dir_y) = if hover.space_held {
@@ -685,26 +718,83 @@ impl InputEngine {
             };
 
             if hover.smooth_scroll {
-                // Smooth touchpad-style scrolling: exponential ease-in while held, smooth coast-out on release.
+                let actively_scrolling = dir_x != 0.0 || dir_y != 0.0;
+
+                // Trackpad-like glide: smooth exponential ease-in (90 ms) and graceful coast-out (160 ms).
                 let target_px_per_sec = hover_scroll_rate(hover.scroll_speed, true);
                 let tx = dir_x * target_px_per_sec;
                 let ty = dir_y * target_px_per_sec;
-                let tau = if dir_x != 0.0 || dir_y != 0.0 {
-                    0.065
-                } else {
-                    0.095
-                };
+                let tau = if actively_scrolling { 0.090 } else { 0.160 };
                 let alpha = 1.0 - (-f64::from(dt) / tau).exp();
                 hover.scroll_vel_x += (tx - hover.scroll_vel_x) * alpha;
                 hover.scroll_vel_y += (ty - hover.scroll_vel_y) * alpha;
 
-                if dir_x == 0.0 && hover.scroll_vel_x.abs() < 1.5 {
+                if actively_scrolling {
+                    if hover.scroll_gesture == SmoothScrollGesture::Momentum {
+                        effects.push(EngineEffect::Scroll {
+                            dx: 0,
+                            dy: 0,
+                            smooth: true,
+                            phase: ScrollPhase::MomentumEnded,
+                        });
+                        hover.scroll_gesture = SmoothScrollGesture::Idle;
+                    }
+
+                    hover.scroll_rem_x += hover.scroll_vel_x * f64::from(dt);
+                    hover.scroll_rem_y += hover.scroll_vel_y * f64::from(dt);
+                    let dx = hover.scroll_rem_x.trunc() as i32;
+                    let dy = hover.scroll_rem_y.trunc() as i32;
+                    hover.scroll_rem_x -= f64::from(dx);
+                    hover.scroll_rem_y -= f64::from(dy);
+
+                    if dx != 0 || dy != 0 {
+                        let phase = if hover.scroll_gesture == SmoothScrollGesture::Idle {
+                            hover.scroll_gesture = SmoothScrollGesture::Active;
+                            ScrollPhase::Began
+                        } else {
+                            ScrollPhase::Changed
+                        };
+                        effects.push(EngineEffect::Scroll {
+                            dx,
+                            dy,
+                            smooth: true,
+                            phase,
+                        });
+                    }
+                    return effects;
+                }
+
+                // Direction keys released -> end active touch phase, then glide with momentum phases.
+                if hover.scroll_gesture == SmoothScrollGesture::Active {
+                    effects.push(EngineEffect::Scroll {
+                        dx: 0,
+                        dy: 0,
+                        smooth: true,
+                        phase: ScrollPhase::Ended,
+                    });
+                    hover.scroll_gesture = SmoothScrollGesture::Idle;
+                }
+
+                if hover.scroll_vel_x.abs() < 2.0 {
                     hover.scroll_vel_x = 0.0;
                     hover.scroll_rem_x = 0.0;
                 }
-                if dir_y == 0.0 && hover.scroll_vel_y.abs() < 1.5 {
+                if hover.scroll_vel_y.abs() < 2.0 {
                     hover.scroll_vel_y = 0.0;
                     hover.scroll_rem_y = 0.0;
+                }
+
+                if hover.scroll_vel_x == 0.0 && hover.scroll_vel_y == 0.0 {
+                    if hover.scroll_gesture == SmoothScrollGesture::Momentum {
+                        effects.push(EngineEffect::Scroll {
+                            dx: 0,
+                            dy: 0,
+                            smooth: true,
+                            phase: ScrollPhase::MomentumEnded,
+                        });
+                        hover.scroll_gesture = SmoothScrollGesture::Idle;
+                    }
+                    return effects;
                 }
 
                 hover.scroll_rem_x += hover.scroll_vel_x * f64::from(dt);
@@ -715,21 +805,32 @@ impl InputEngine {
                 hover.scroll_rem_y -= f64::from(dy);
 
                 if dx != 0 || dy != 0 {
-                    return Some(EngineEffect::Scroll {
+                    let phase = if hover.scroll_gesture == SmoothScrollGesture::Idle {
+                        hover.scroll_gesture = SmoothScrollGesture::Momentum;
+                        ScrollPhase::MomentumBegan
+                    } else {
+                        ScrollPhase::MomentumChanged
+                    };
+                    effects.push(EngineEffect::Scroll {
                         dx,
                         dy,
                         smooth: true,
+                        phase,
                     });
                 }
-                return None;
+                return effects;
             } else {
                 // Instant discrete scrolling: zero inertia, stops immediately on key release.
+                if hover.scroll_gesture != SmoothScrollGesture::Idle {
+                    emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
+                    hover.scroll_gesture = SmoothScrollGesture::Idle;
+                }
                 hover.scroll_vel_x = 0.0;
                 hover.scroll_vel_y = 0.0;
                 if dir_x == 0.0 && dir_y == 0.0 {
                     hover.scroll_rem_x = 0.0;
                     hover.scroll_rem_y = 0.0;
-                    return None;
+                    return effects;
                 }
                 let lines_per_sec = hover_scroll_rate(hover.scroll_speed, false);
                 hover.scroll_rem_x += dir_x * lines_per_sec * f64::from(dt);
@@ -740,20 +841,25 @@ impl InputEngine {
                 hover.scroll_rem_y -= f64::from(dy);
 
                 if dx != 0 || dy != 0 {
-                    return Some(EngineEffect::Scroll {
+                    effects.push(EngineEffect::Scroll {
                         dx,
                         dy,
                         smooth: false,
+                        phase: ScrollPhase::None,
                     });
                 }
-                return None;
+                return effects;
             }
         }
 
         // 2. Normal Hover pointer movement (Space not held).
+        if hover.scroll_gesture != SmoothScrollGesture::Idle {
+            emit_finish_scroll_gesture(hover.scroll_gesture, &mut effects);
+            hover.scroll_gesture = SmoothScrollGesture::Idle;
+        }
         if hover.held.is_empty() {
             hover.hold_secs = 0.0;
-            return None;
+            return effects;
         }
         hover.scroll_vel_x = 0.0;
         hover.scroll_vel_y = 0.0;
@@ -777,7 +883,7 @@ impl InputEngine {
         let mag = (vx * vx + vy * vy).sqrt();
         if mag <= f64::EPSILON {
             hover.hold_secs = 0.0;
-            return None;
+            return effects;
         }
         let base = f64::from(hover.speed_px_per_sec);
         let accel = f64::from(hover.acceleration.max(0.0));
@@ -791,11 +897,30 @@ impl InputEngine {
         hover.hold_secs = (hover.hold_secs + dt).min(10.0);
 
         let dist = eff_speed * f64::from(dt);
-        Some(EngineEffect::MovePointerRelative {
+        effects.push(EngineEffect::MovePointerRelative {
             dx: (vx / mag) * dist,
             dy: (vy / mag) * dist,
             dragging: hover.left_button_held,
-        })
+        });
+        effects
+    }
+}
+
+fn emit_finish_scroll_gesture(gesture: SmoothScrollGesture, effects: &mut Vec<EngineEffect>) {
+    match gesture {
+        SmoothScrollGesture::Idle => {}
+        SmoothScrollGesture::Active => effects.push(EngineEffect::Scroll {
+            dx: 0,
+            dy: 0,
+            smooth: true,
+            phase: ScrollPhase::Ended,
+        }),
+        SmoothScrollGesture::Momentum => effects.push(EngineEffect::Scroll {
+            dx: 0,
+            dy: 0,
+            smooth: true,
+            phase: ScrollPhase::MomentumEnded,
+        }),
     }
 }
 
@@ -1040,7 +1165,7 @@ mod tests {
         assert_eq!(d_r, KeyDisposition::Consume);
 
         // Diagonal speed is normalized
-        let step = engine.tick_hover(0.05).unwrap();
+        let step = engine.tick_hover(0.05).into_iter().next().unwrap();
         if let EngineEffect::MovePointerRelative { dx, dy, dragging } = step {
             assert!(!dragging);
             assert!(dx > 0.0 && dy < 0.0);
@@ -1054,7 +1179,7 @@ mod tests {
         // Release both -> stops immediately
         engine.on_key_event(LogicalKey::W, false, &cfg);
         engine.on_key_event(LogicalKey::ArrowRight, false, &cfg);
-        assert_eq!(engine.tick_hover(0.05), None);
+        assert!(engine.tick_hover(0.05).is_empty());
 
         // G presses and releases left mouse button (click or hold-to-drag); H right-clicks.
         let (_, e_g_down) = engine.on_key_event(LogicalKey::G, true, &cfg);
@@ -1104,14 +1229,14 @@ mod tests {
         engine.toggle_hover(&cfg);
         engine.on_key_event(LogicalKey::D, true, &cfg);
 
-        let first = match engine.tick_hover(0.05).unwrap() {
+        let first = match engine.tick_hover(0.05).into_iter().next().unwrap() {
             EngineEffect::MovePointerRelative { dx, .. } => dx,
             _ => panic!("expected move"),
         };
         for _ in 0..8 {
             let _ = engine.tick_hover(0.05);
         }
-        let later = match engine.tick_hover(0.05).unwrap() {
+        let later = match engine.tick_hover(0.05).into_iter().next().unwrap() {
             EngineEffect::MovePointerRelative { dx, .. } => dx,
             _ => panic!("expected move"),
         };
@@ -1120,7 +1245,7 @@ mod tests {
         // Release and press again -> resets back to initial precise speed.
         engine.on_key_event(LogicalKey::D, false, &cfg);
         engine.on_key_event(LogicalKey::D, true, &cfg);
-        let restarted = match engine.tick_hover(0.05).unwrap() {
+        let restarted = match engine.tick_hover(0.05).into_iter().next().unwrap() {
             EngineEffect::MovePointerRelative { dx, .. } => dx,
             _ => panic!("expected move"),
         };
@@ -1147,26 +1272,30 @@ mod tests {
             vec![EngineEffect::Scroll {
                 dx: 0,
                 dy: 1,
-                smooth: false
+                smooth: false,
+                phase: ScrollPhase::None,
             }]
         );
         // Sustained hold continues scrolling up at the configured instant rate.
         let mut saw_instant_up = false;
         for _ in 0..8 {
-            if let Some(EngineEffect::Scroll {
-                dx: 0,
-                dy,
-                smooth: false,
-            }) = engine.tick_hover(0.08)
-                && dy > 0
-            {
-                saw_instant_up = true;
+            for eff in engine.tick_hover(0.08) {
+                if let EngineEffect::Scroll {
+                    dx: 0,
+                    dy,
+                    smooth: false,
+                    phase: ScrollPhase::None,
+                } = eff
+                    && dy > 0
+                {
+                    saw_instant_up = true;
+                }
             }
         }
         assert!(saw_instant_up);
         // Release W -> instant stop (no coasting).
         engine.on_key_event(LogicalKey::W, false, &instant_cfg);
-        assert_eq!(engine.tick_hover(0.05), None);
+        assert!(engine.tick_hover(0.05).is_empty());
 
         // Down bind (ArrowDown) scrolls down (dy < 0).
         let (_, eff_down) = engine.on_key_event(LogicalKey::ArrowDown, true, &instant_cfg);
@@ -1175,13 +1304,14 @@ mod tests {
             vec![EngineEffect::Scroll {
                 dx: 0,
                 dy: -1,
-                smooth: false
+                smooth: false,
+                phase: ScrollPhase::None,
             }]
         );
         engine.on_key_event(LogicalKey::ArrowDown, false, &instant_cfg);
         engine.on_key_event(LogicalKey::Space, false, &instant_cfg);
 
-        // 2. Smooth scrolling: pixel deltas ease in and smoothly coast down on release.
+        // 2. Smooth scrolling: authentic Began -> Changed -> Ended -> MomentumBegan -> MomentumChanged -> MomentumEnded.
         let smooth_cfg = Config {
             hover_smooth_scroll: true,
             hover_scroll_speed: 10.0,
@@ -1189,34 +1319,63 @@ mod tests {
         };
         engine.on_key_event(LogicalKey::Space, true, &smooth_cfg);
         engine.on_key_event(LogicalKey::S, true, &smooth_cfg);
-        let mut saw_smooth_down = false;
-        for _ in 0..10 {
-            if let Some(EngineEffect::Scroll {
-                dx: 0,
-                dy,
-                smooth: true,
-            }) = engine.tick_hover(0.016)
-                && dy < 0
-            {
-                saw_smooth_down = true;
+        let mut phases = Vec::new();
+        for _ in 0..12 {
+            for eff in engine.tick_hover(0.016) {
+                if let EngineEffect::Scroll {
+                    dx: 0,
+                    dy,
+                    smooth: true,
+                    phase,
+                } = eff
+                {
+                    assert!(dy < 0);
+                    phases.push(phase);
+                }
             }
         }
-        assert!(saw_smooth_down);
-        // Release S while Space still held -> smooth touchpad glide continues decaying cleanly.
+        assert_eq!(phases.first(), Some(&ScrollPhase::Began));
+        assert!(phases.contains(&ScrollPhase::Changed));
+
+        // Release S while Space still held -> emits Ended, then glides with Momentum phases to MomentumEnded.
         engine.on_key_event(LogicalKey::S, false, &smooth_cfg);
-        assert!(matches!(
-            engine.tick_hover(0.016),
-            Some(EngineEffect::Scroll {
-                dx: 0,
-                dy,
-                smooth: true
-            }) if dy < 0
-        ));
-        // Eventually decays completely to rest.
-        for _ in 0..100 {
+        let mut coast_phases = Vec::new();
+        for _ in 0..160 {
+            for eff in engine.tick_hover(0.016) {
+                if let EngineEffect::Scroll {
+                    smooth: true,
+                    phase,
+                    ..
+                } = eff
+                {
+                    coast_phases.push(phase);
+                }
+            }
+        }
+        assert_eq!(coast_phases.first(), Some(&ScrollPhase::Ended));
+        assert!(coast_phases.contains(&ScrollPhase::MomentumBegan));
+        assert!(coast_phases.contains(&ScrollPhase::MomentumChanged));
+        assert_eq!(coast_phases.last(), Some(&ScrollPhase::MomentumEnded));
+        assert!(engine.tick_hover(0.016).is_empty());
+
+        // Exiting Hover mode mid-scroll via Esc always closes the active gesture cleanly.
+        engine.on_key_event(LogicalKey::S, true, &smooth_cfg);
+        for _ in 0..8 {
             let _ = engine.tick_hover(0.016);
         }
-        assert_eq!(engine.tick_hover(0.016), None);
+        let (_, esc_eff) = engine.on_key_event(LogicalKey::Escape, true, &smooth_cfg);
+        assert_eq!(
+            esc_eff,
+            vec![
+                EngineEffect::Scroll {
+                    dx: 0,
+                    dy: 0,
+                    smooth: true,
+                    phase: ScrollPhase::Ended,
+                },
+                EngineEffect::HoverStateChanged { active: false },
+            ]
+        );
     }
 
     #[test]
@@ -1259,12 +1418,12 @@ mod tests {
         // Move while holding G -> MovePointerRelative reports dragging = true.
         engine.on_key_event(LogicalKey::D, true, &cfg);
         assert!(matches!(
-            engine.tick_hover(0.05),
-            Some(EngineEffect::MovePointerRelative {
+            engine.tick_hover(0.05).as_slice(),
+            [EngineEffect::MovePointerRelative {
                 dx,
                 dy: _,
                 dragging: true
-            }) if dx > 0.0
+            }] if *dx > 0.0
         ));
 
         // Release G -> emits Left Up; continued movement has dragging = false.
@@ -1277,11 +1436,11 @@ mod tests {
             }]
         );
         assert!(matches!(
-            engine.tick_hover(0.05),
-            Some(EngineEffect::MovePointerRelative {
+            engine.tick_hover(0.05).as_slice(),
+            [EngineEffect::MovePointerRelative {
                 dragging: false,
                 ..
-            })
+            }]
         ));
 
         // Pressing Esc while still holding G safely releases the left button before exiting.

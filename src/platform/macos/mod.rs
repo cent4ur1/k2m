@@ -15,14 +15,14 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSTimer};
+use objc2_foundation::{NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSTimer};
 
 use crate::core::config::Config;
 use crate::core::grid::{Point, Rect, fade_in_factor};
 use crate::core::keys::{LogicalKey, MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
 use crate::core::state::{
-    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition,
+    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, KeyDisposition, ScrollPhase,
 };
 use crate::platform::macos::event_tap::{EventTapHandle, TapInput};
 use crate::platform::macos::windows::{
@@ -242,8 +242,8 @@ impl PlatformBackend for MacOsBackend {
         mouse::set_mouse_button(button, pressed);
     }
 
-    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
-        mouse::scroll(dx, dy, smooth);
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool, phase: ScrollPhase) {
+        mouse::scroll(dx, dy, smooth, phase);
     }
 
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>) {
@@ -307,8 +307,13 @@ impl RuntimeController {
                 EngineEffect::SetMouseButton { button, pressed } => {
                     self.backend.set_mouse_button(button, pressed);
                 }
-                EngineEffect::Scroll { dx, dy, smooth } => {
-                    self.backend.scroll(dx, dy, smooth);
+                EngineEffect::Scroll {
+                    dx,
+                    dy,
+                    smooth,
+                    phase,
+                } => {
+                    self.backend.scroll(dx, dy, smooth, phase);
                 }
                 EngineEffect::PerformAction { action, point } => {
                     self.backend.perform_mouse_action(action, point);
@@ -614,9 +619,10 @@ impl RuntimeController {
         // 2. Advance overlay fade-in animation smoothly.
         self.backend.tick_fade();
 
-        // 3. Advance smooth Hover movement (with mouse acceleration) while direction keys are held.
-        if let Some(effect) = self.engine.tick_hover(dt) {
-            self.apply_effects(vec![effect]);
+        // 3. Advance smooth Hover movement & trackpad-style glide scrolling while keys are held.
+        let hover_effects = self.engine.tick_hover(dt);
+        if !hover_effects.is_empty() {
+            self.apply_effects(hover_effects);
         }
 
         // 4. Keep the "Hover Mode" box on whichever display currently holds the cursor.
@@ -723,7 +729,8 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
     // Install CGEventTap (auto-retries once Accessibility is granted).
     try_install_event_tap(&controller);
 
-    // 60 Hz timer for smooth overlay fade-in, Hover pointer movement, and permission polling.
+    // 120 Hz zero-tolerance timer on NSRunLoopCommonModes for butter-smooth glide scrolling,
+    // Hover pointer movement, overlay fade-in, and permission polling.
     let ctrl_tick = Rc::clone(&controller);
     let timer_block = RcBlock::new(move |_timer: std::ptr::NonNull<NSTimer>| {
         let should_retry_tap = {
@@ -748,14 +755,19 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
             }
         }
     });
-    // SAFETY: scheduledTimerWithTimeInterval:repeats:block: schedules on the current (main) run loop.
+    // SAFETY: Creating a repeating NSTimer and attaching it to the main run loop in CommonModes
+    // with zero coalescing tolerance so smooth scrolling glides without frame stutter.
     let _timer: Retained<NSTimer> = unsafe {
-        msg_send![
+        let timer: Retained<NSTimer> = msg_send![
             objc2::class!(NSTimer),
-            scheduledTimerWithTimeInterval: 1.0f64 / 60.0,
+            timerWithTimeInterval: 1.0f64 / 120.0,
             repeats: true,
             block: &*timer_block
-        ]
+        ];
+        timer.setTolerance(0.0);
+        let run_loop = NSRunLoop::mainRunLoop();
+        run_loop.addTimer_forMode(&timer, NSRunLoopCommonModes);
+        timer
     };
 
     if !start_hidden {

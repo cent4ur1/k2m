@@ -27,7 +27,9 @@ use crate::core::config::{ClickMode, Config};
 use crate::core::grid::{Point, Rect, fade_in_factor};
 use crate::core::keys::{MouseAction, MouseButton, OsKind};
 use crate::core::logging::{AppLogger, LogEvent};
-use crate::core::state::{AppMode, EngineEffect, GridIntent, GridSession, InputEngine};
+use crate::core::state::{
+    AppMode, EngineEffect, GridIntent, GridSession, InputEngine, ScrollPhase,
+};
 use crate::platform::keymaps::linux_evdev_to_logical;
 use crate::platform::linux::evdev_input::{
     EvdevInputEvent, EvdevPermissions, UinputPointer, spawn_evdev_listeners,
@@ -795,9 +797,18 @@ impl PlatformBackend for WaylandBackend {
         }
     }
 
-    fn scroll(&self, dx: i32, dy: i32, smooth: bool) {
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool, phase: ScrollPhase) {
         if let Some(vp) = &self.state.virtual_pointer {
             if smooth {
+                if matches!(phase, ScrollPhase::Ended | ScrollPhase::MomentumEnded) {
+                    vp.axis_stop(0, wl_pointer::Axis::VerticalScroll);
+                    vp.axis_stop(0, wl_pointer::Axis::HorizontalScroll);
+                    vp.frame();
+                    return;
+                }
+                if dx == 0 && dy == 0 {
+                    return;
+                }
                 vp.axis_source(wl_pointer::AxisSource::Finger);
                 if dy != 0 {
                     // Wayland vertical axis: negative scrolls up, positive scrolls down.
@@ -807,6 +818,9 @@ impl PlatformBackend for WaylandBackend {
                     vp.axis(0, wl_pointer::Axis::HorizontalScroll, f64::from(dx));
                 }
             } else {
+                if dx == 0 && dy == 0 {
+                    return;
+                }
                 vp.axis_source(wl_pointer::AxisSource::Wheel);
                 if dy != 0 {
                     vp.axis_discrete(
@@ -1099,8 +1113,9 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
             apply_wayland_effects(&mut backend, &config, &logger, vec![eff]);
         }
         backend.tick_fade(&config);
-        if let Some(eff) = engine.tick_hover(dt) {
-            apply_wayland_effects(&mut backend, &config, &logger, vec![eff]);
+        let hover_eff = engine.tick_hover(dt);
+        if !hover_eff.is_empty() {
+            apply_wayland_effects(&mut backend, &config, &logger, hover_eff);
         }
 
         if !backend.state.egui_events.is_empty() {
@@ -1310,10 +1325,17 @@ fn apply_wayland_effects(
                     uinput.set_button(button, pressed);
                 }
             }
-            EngineEffect::Scroll { dx, dy, smooth } => {
+            EngineEffect::Scroll {
+                dx,
+                dy,
+                smooth,
+                phase,
+            } => {
                 if backend.state.virtual_pointer.is_some() {
-                    backend.scroll(dx, dy, smooth);
-                } else if let Some(uinput) = backend.uinput_ptr.as_mut() {
+                    backend.scroll(dx, dy, smooth, phase);
+                } else if (dx != 0 || dy != 0)
+                    && let Some(uinput) = backend.uinput_ptr.as_mut()
+                {
                     uinput.scroll(dx, dy, smooth);
                 }
             }

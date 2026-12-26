@@ -6,7 +6,7 @@ use crate::core::config::Config;
 use crate::core::grid::{Point, Rect};
 use crate::core::keys::{MouseAction, MouseButton};
 use crate::core::logging::AppLogger;
-use crate::core::state::GridSession;
+use crate::core::state::{GridSession, ScrollPhase};
 
 pub mod keymaps;
 
@@ -74,7 +74,7 @@ pub trait PlatformBackend {
     fn move_pointer(&self, point: Point);
     fn move_pointer_relative(&self, dx: f64, dy: f64, dragging: bool);
     fn set_mouse_button(&self, button: MouseButton, pressed: bool);
-    fn scroll(&self, dx: i32, dy: i32, smooth: bool);
+    fn scroll(&self, dx: i32, dy: i32, smooth: bool, phase: ScrollPhase);
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>);
     fn set_hover_indicator(&mut self, active: bool, show_badge: bool);
 }

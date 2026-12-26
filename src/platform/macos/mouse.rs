@@ -12,6 +12,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::core::grid::{Point, Rect};
 use crate::core::keys::{MouseAction, MouseButton};
+use crate::core::state::ScrollPhase;
 
 /// Returns the height of the macOS primary display (used to convert between AppKit bottom-left
 /// coordinates and CoreGraphics top-left coordinates).
@@ -175,19 +176,76 @@ pub fn set_mouse_button(button: MouseButton, pressed: bool) {
     }
 }
 
-/// Emits a native CoreGraphics scroll wheel event (`Pixel` for touchpad-like smooth scrolling,
-/// `Line` for instant discrete scrolling). `dy > 0` scrolls up, `dy < 0` scrolls down.
-pub fn scroll(dx: i32, dy: i32, smooth: bool) {
-    if dx == 0 && dy == 0 {
+/// Emits a native CoreGraphics scroll wheel event:
+/// - `smooth == true`: authentic macOS trackpad continuous pixel event (`IsContinuous = 1`,
+///   `DeltaAxis1/2 = 0` to prevent discrete line-snapping jumps, exact `PointDelta` + `FixedPtDelta`,
+///   and proper `ScrollPhase` / `MomentumPhase` gesture lifecycle).
+/// - `smooth == false`: discrete `Line` wheel step with zero inertia.
+///
+/// Canonical signs: `dy > 0` scrolls up, `dy < 0` scrolls down, `dx < 0` left, `dx > 0` right.
+pub fn scroll(dx: i32, dy: i32, smooth: bool, phase: ScrollPhase) {
+    if !smooth {
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        // CoreGraphics: wheel1 > 0 scrolls up; wheel2 > 0 scrolls left (so negate canonical dx).
+        if let Some(ev) =
+            CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Line, 2, dy, -dx, 0)
+        {
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+        }
         return;
     }
-    let units = if smooth {
-        CGScrollEventUnit::Pixel
-    } else {
-        CGScrollEventUnit::Line
-    };
-    // CoreGraphics: wheel1 > 0 scrolls up; wheel2 > 0 scrolls left (so negate canonical dx).
-    if let Some(ev) = CGEvent::new_scroll_wheel_event2(None, units, 2, dy, -dx, 0) {
+
+    let is_phase_boundary = matches!(phase, ScrollPhase::Ended | ScrollPhase::MomentumEnded);
+    if dx == 0 && dy == 0 && !is_phase_boundary {
+        return;
+    }
+
+    // Create with (0, 0) so macOS keeps discrete line DeltaAxis1/2 at 0 (no 1-line jumps!),
+    // then populate exact continuous pixel & fixed-point deltas plus trackpad gesture phases.
+    if let Some(ev) = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 2, 0, 0, 0) {
+        CGEvent::set_integer_value_field(Some(&ev), CGEventField::ScrollWheelEventIsContinuous, 1);
+        CGEvent::set_integer_value_field(
+            Some(&ev),
+            CGEventField::ScrollWheelEventPointDeltaAxis1,
+            i64::from(dy),
+        );
+        CGEvent::set_integer_value_field(
+            Some(&ev),
+            CGEventField::ScrollWheelEventPointDeltaAxis2,
+            i64::from(-dx),
+        );
+        CGEvent::set_double_value_field(
+            Some(&ev),
+            CGEventField::ScrollWheelEventFixedPtDeltaAxis1,
+            f64::from(dy) * 0.1,
+        );
+        CGEvent::set_double_value_field(
+            Some(&ev),
+            CGEventField::ScrollWheelEventFixedPtDeltaAxis2,
+            f64::from(-dx) * 0.1,
+        );
+
+        let (scroll_phase, momentum_phase): (i64, i64) = match phase {
+            ScrollPhase::None => (0, 0),
+            ScrollPhase::Began => (1, 0),
+            ScrollPhase::Changed => (2, 0),
+            ScrollPhase::Ended => (4, 0),
+            ScrollPhase::MomentumBegan => (0, 1),
+            ScrollPhase::MomentumChanged => (0, 2),
+            ScrollPhase::MomentumEnded => (0, 3),
+        };
+        CGEvent::set_integer_value_field(
+            Some(&ev),
+            CGEventField::ScrollWheelEventScrollPhase,
+            scroll_phase,
+        );
+        CGEvent::set_integer_value_field(
+            Some(&ev),
+            CGEventField::ScrollWheelEventMomentumPhase,
+            momentum_phase,
+        );
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
     }
 }
