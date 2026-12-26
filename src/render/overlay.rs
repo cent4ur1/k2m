@@ -18,8 +18,8 @@ const WHITE: Rgb = Rgb::new(255, 255, 255);
 const LABEL_SHADOW: Rgb = Rgb::new(14, 16, 20);
 const SUBGRID_PANEL_DARK: Rgb = Rgb::new(22, 26, 32);
 
-pub const HOVER_BADGE_WIDTH_PTS: f64 = 116.0;
-pub const HOVER_BADGE_HEIGHT_PTS: f64 = 28.0;
+pub const HOVER_BADGE_WIDTH_PTS: f64 = 164.0;
+pub const HOVER_BADGE_HEIGHT_PTS: f64 = 38.0;
 pub const HOVER_BADGE_TOP_MARGIN_PTS: f64 = 10.0;
 const HOVER_BADGE_BG: Rgb = Rgb::new(66, 70, 78);
 const HOVER_BADGE_BORDER: Rgb = Rgb::new(146, 152, 162);
@@ -320,7 +320,7 @@ pub fn hover_badge_rect(visible_display: Rect) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-/// Renders a small square-cornered grey box displaying crisp, ink-centered `"Hover Mode"` text.
+/// Renders a small square-cornered grey box displaying crisp, bold, ink-centered `"Hover Mode"` text.
 pub fn render_hover_badge(scale_factor: f32) -> RgbaBuffer {
     let scale = scale_factor.max(1.0);
     let phys_w = (HOVER_BADGE_WIDTH_PTS * f64::from(scale)).round().max(1.0) as u32;
@@ -338,7 +338,8 @@ pub fn render_hover_badge(scale_factor: f32) -> RgbaBuffer {
 
     let label = "Hover Mode";
     let font = overlay_font();
-    let px_height = 13.5 * scale;
+    let px_height = 22.0 * scale;
+    let tracking = 0.85 * scale;
     let font_scale = PxScale::from(px_height);
     let scaled = font.as_scaled(font_scale);
 
@@ -354,7 +355,7 @@ pub fn render_hover_badge(scale_factor: f32) -> RgbaBuffer {
     for ch in label.chars() {
         let gid = scaled.glyph_id(ch);
         if let Some(p) = prev {
-            pen_x += scaled.kern(p, gid);
+            pen_x += scaled.kern(p, gid) + tracking;
         }
         let glyph = gid.with_scale_and_position(font_scale, ab_glyph::point(pen_x, 0.0));
         if let Some(outlined) = font.outline_glyph(glyph) {
@@ -370,6 +371,10 @@ pub fn render_hover_badge(scale_factor: f32) -> RgbaBuffer {
     }
 
     if min_x.is_finite() && min_y.is_finite() {
+        let w = phys_w as usize;
+        let h = phys_h as usize;
+        let mut mask = vec![0.0f32; w * h];
+
         let ink_cx = (min_x + max_x) * 0.5;
         let ink_cy = (min_y + max_y) * 0.5;
         let offset_x = (phys_w as f32 * 0.5 - ink_cx).round() as i32;
@@ -382,8 +387,64 @@ pub fn render_hover_badge(scale_factor: f32) -> RgbaBuffer {
             outlined.draw(|gx, gy, cov| {
                 let px = gx0 + gx as i32;
                 let py = gy0 + gy as i32;
-                buf.blend_straight(px, py, 248, 250, 252, cov.clamp(0.0, 1.0));
+                if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                    let idx = py as usize * w + px as usize;
+                    mask[idx] = mask[idx].max(cov.clamp(0.0, 1.0));
+                }
             });
+        }
+
+        // Smooth morphological emboldening (crisp bold weight at both 1x and 2x Retina).
+        let rx = 0.95 * scale;
+        let ry = 0.68 * scale;
+        let kx = rx.ceil() as i32;
+        let ky = ry.ceil() as i32;
+        let mut bold_mask = vec![0.0f32; w * h];
+
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let mut best = mask[y as usize * w + x as usize];
+                if best < 1.0 {
+                    for dy in -ky..=ky {
+                        let ny = y + dy;
+                        if ny < 0 || ny >= h as i32 {
+                            continue;
+                        }
+                        for dx in -kx..=kx {
+                            if dx == 0 && dy == 0 {
+                                continue;
+                            }
+                            let nx = x + dx;
+                            if nx < 0 || nx >= w as i32 {
+                                continue;
+                            }
+                            let d = ((dx as f32 / rx).powi(2) + (dy as f32 / ry).powi(2)).sqrt();
+                            if d <= 1.35 {
+                                let src = mask[ny as usize * w + nx as usize];
+                                if src > 0.0 {
+                                    // Smoothly roll off outside radius 1.0 so antialiased edges stay crisp.
+                                    let weight = if d <= 0.85 {
+                                        1.0
+                                    } else {
+                                        ((1.35 - d) / 0.50).clamp(0.0, 1.0)
+                                    };
+                                    best = best.max(src * weight);
+                                }
+                            }
+                        }
+                    }
+                }
+                bold_mask[y as usize * w + x as usize] = best;
+            }
+        }
+
+        for y in 0..h {
+            for x in 0..w {
+                let a = bold_mask[y * w + x];
+                if a > 0.002 {
+                    buf.blend_straight(x as i32, y as i32, 255, 255, 255, a);
+                }
+            }
         }
     }
 
@@ -634,5 +695,8 @@ mod tests {
             .iter()
             .any(|px| px[0] > 220 && px[1] > 220 && px[2] > 220 && px[3] > 220);
         assert!(has_bright_white);
+        if let Ok(out_path) = std::env::var("K2M_TEST_HOVER_BADGE") {
+            buf.save_png(std::path::Path::new(&out_path)).unwrap();
+        }
     }
 }

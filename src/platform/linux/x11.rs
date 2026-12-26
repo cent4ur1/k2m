@@ -38,7 +38,8 @@ use crate::platform::{
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
 use crate::render::overlay::{
-    OverlayRenderParams, hover_badge_rect, render_hover_badge, render_overlay,
+    HOVER_BADGE_HEIGHT_PTS, HOVER_BADGE_WIDTH_PTS, OverlayRenderParams, hover_badge_rect,
+    render_hover_badge, render_overlay,
 };
 use crate::ui::settings::{
     SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
@@ -132,8 +133,8 @@ impl X11Backend {
             root,
             0,
             0,
-            116,
-            28,
+            HOVER_BADGE_WIDTH_PTS as u16,
+            HOVER_BADGE_HEIGHT_PTS as u16,
             0,
             WindowClass::INPUT_OUTPUT,
             overlay_visual,
