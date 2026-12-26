@@ -13,7 +13,7 @@ body:
     attributes:
       label: K2M Version
       description: Version shown in Settings → About or `k2m --version`.
-      placeholder: "0.1.0"
+      placeholder: "1.0.0"
     validations:
       required: true
 

@@ -34,7 +34,9 @@ use crate::platform::{
 };
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
-use crate::render::overlay::{OverlayRenderParams, render_overlay};
+use crate::render::overlay::{
+    OverlayRenderParams, hover_badge_rect, render_hover_badge, render_overlay,
+};
 use crate::ui::settings::{
     SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
 };
@@ -52,9 +54,13 @@ pub struct MacOsBackend {
     mtm: MainThreadMarker,
     overlay_panel: Retained<OverlayPanel>,
     overlay_view: Retained<RgbaView>,
+    hover_badge_panel: Retained<OverlayPanel>,
+    hover_badge_view: Retained<RgbaView>,
     tray: Rc<RefCell<Option<MenuBarTray>>>,
     fade: Option<FadeAnimation>,
     overlay_visible: bool,
+    hover_badge_visible: bool,
+    hover_badge_display: Option<Rect>,
     last_session: Option<GridSession>,
     last_scale: f32,
 }
@@ -66,15 +72,57 @@ impl MacOsBackend {
         let overlay_view = RgbaView::new(mtm, initial_frame);
         overlay_panel.setContentView(Some(&overlay_view));
 
+        let hover_badge_panel = OverlayPanel::new(mtm, initial_frame);
+        let hover_badge_view = RgbaView::new(mtm, initial_frame);
+        hover_badge_panel.setContentView(Some(&hover_badge_view));
+
         Self {
             mtm,
             overlay_panel,
             overlay_view,
+            hover_badge_panel,
+            hover_badge_view,
             tray,
             fade: None,
             overlay_visible: false,
+            hover_badge_visible: false,
+            hover_badge_display: None,
             last_session: None,
             last_scale: 2.0,
+        }
+    }
+
+    fn position_hover_badge(&mut self, force_render: bool) {
+        let (visible_display, scale) = mouse::active_display_visible_under_pointer(self.mtm);
+        if !force_render && self.hover_badge_display == Some(visible_display) {
+            return;
+        }
+        let badge_rect = hover_badge_rect(visible_display);
+        let ns_frame = mouse::cg_rect_to_ns_rect(badge_rect);
+        self.hover_badge_panel.setFrame_display(ns_frame, false);
+        self.hover_badge_view
+            .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), ns_frame.size));
+        self.hover_badge_view.set_buffer(render_hover_badge(scale));
+        self.hover_badge_panel.setAlphaValue(1.0);
+        // Order front WITHOUT activating K2M so focus and AeroSpace workspaces never change.
+        self.hover_badge_panel.orderFrontRegardless();
+        self.hover_badge_visible = true;
+        self.hover_badge_display = Some(visible_display);
+    }
+
+    fn update_hover_badge(&mut self, active: bool, show_enabled: bool) {
+        if active && show_enabled {
+            self.position_hover_badge(!self.hover_badge_visible);
+        } else if self.hover_badge_visible {
+            self.hover_badge_panel.orderOut(None);
+            self.hover_badge_visible = false;
+            self.hover_badge_display = None;
+        }
+    }
+
+    fn sync_hover_badge_monitor(&mut self) {
+        if self.hover_badge_visible {
+            self.position_hover_badge(false);
         }
     }
 
@@ -202,10 +250,11 @@ impl PlatformBackend for MacOsBackend {
         mouse::perform_mouse_action(action, point);
     }
 
-    fn set_hover_indicator(&mut self, active: bool) {
+    fn set_hover_indicator(&mut self, active: bool, show_badge: bool) {
         if let Some(tray) = self.tray.borrow().as_ref() {
             tray.set_hover_active(self.mtm, active);
         }
+        self.update_hover_badge(active, show_badge);
     }
 }
 
@@ -265,7 +314,8 @@ impl RuntimeController {
                     self.backend.perform_mouse_action(action, point);
                 }
                 EngineEffect::HoverStateChanged { active } => {
-                    self.backend.set_hover_indicator(active);
+                    self.backend
+                        .set_hover_indicator(active, self.config.hover_show_indicator);
                     self.logger.log(LogEvent::ModeChanged {
                         mode: if active { "hover" } else { "idle" },
                     });
@@ -500,6 +550,9 @@ impl RuntimeController {
                         self.logger.log(LogEvent::ConfigSaved);
                     }
                     self.backend.rerender_current_overlay(&self.config);
+                    let hover_active = matches!(self.engine.mode(), AppMode::Hover(_));
+                    self.backend
+                        .update_hover_badge(hover_active, self.config.hover_show_indicator);
                     need_repaint = true;
                 }
                 SettingsAction::CloseToTray => {
@@ -553,13 +606,21 @@ impl RuntimeController {
         let dt = now.duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
 
-        // 1. Advance overlay fade-in animation smoothly.
+        // 1. Show delayed Grid overlay once its pop-up timer expires.
+        if let Some(effect) = self.engine.tick_overlay_delay(dt) {
+            self.apply_effects(vec![effect]);
+        }
+
+        // 2. Advance overlay fade-in animation smoothly.
         self.backend.tick_fade();
 
-        // 2. Advance smooth Hover movement (with mouse acceleration) while direction keys are held.
+        // 3. Advance smooth Hover movement (with mouse acceleration) while direction keys are held.
         if let Some(effect) = self.engine.tick_hover(dt) {
             self.apply_effects(vec![effect]);
         }
+
+        // 4. Keep the "Hover Mode" box on whichever display currently holds the cursor.
+        self.backend.sync_hover_badge_monitor();
     }
 }
 

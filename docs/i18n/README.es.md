@@ -20,7 +20,7 @@
 - **30 filas por columna:** `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - **Subcuadrícula de 10 × 3** dentro de la celda elegida (`QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
 - **Control deslizante de opacidad** del **10%** (casi transparente) al **100%** (preajustes: `10%`, `50%`, `100%`), que escala toda la superposición incluidos los tintes activados.
-- **Animación de aparición gradual** opcional (~160 ms con curva ease-out).
+- **Animación de aparición gradual** opcional (~160 ms con curva ease-out) y **retraso de aparición de la superposición** configurable (`0–1000 ms`, instantáneo por defecto; las teclas siguen respondiendo durante el retraso).
 
 ### 2. Atajos de toque único con modificadores y modos de clic
 - Los atajos utilizan Command/Win/Super, Option/Alt o Control **izquierdo o derecho**.
@@ -44,6 +44,7 @@
 - El puntero se mueve con suavidad mientras mantienes pulsada una tecla de dirección (con controles deslizantes de **Pointer speed** y **Mouse acceleration**) y se detiene al instante al soltarla.
 - Mantén pulsada **Space** + cualquier tecla de dirección en modo Hover para desplazarte como con la rueda del ratón (arriba desplaza hacia arriba, abajo hacia abajo, izquierda/derecha en horizontal), con la opción **Smooth scroll** (desplazamiento suave estilo panel táctil o pasos instantáneos de rueda) y el control **Scroll speed**.
 - `G` hace clic izquierdo (mantén `G` mientras te mueves para arrastrar) y `H` hace clic derecho sin salir del modo Hover.
+- Opción de **indicador de Hover Mode** que muestra un pequeño recuadro gris `"Hover Mode"` en la parte superior central de la pantalla activa (debajo de la barra de menú / muesca) mientras el modo Hover está activo.
 - Tanto **WASD** como las **teclas de flecha** funcionan por defecto (mostradas una junto a la otra en dos columnas en Ajustes) y cada dirección se puede personalizar con prevención automática de conflictos.
 
 ### 4. Ajustes, bandeja del sistema y privacidad

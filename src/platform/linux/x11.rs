@@ -37,7 +37,9 @@ use crate::platform::{
 };
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
-use crate::render::overlay::{OverlayRenderParams, render_overlay};
+use crate::render::overlay::{
+    OverlayRenderParams, hover_badge_rect, render_hover_badge, render_overlay,
+};
 use crate::ui::settings::{
     SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
 };
@@ -60,6 +62,10 @@ pub struct X11Backend {
     overlay_gc: u32,
     overlay_depth: u8,
     overlay_visible: bool,
+    hover_badge_win: u32,
+    hover_badge_gc: u32,
+    hover_badge_visible: bool,
+    hover_badge_display: Option<Rect>,
     last_session: Option<GridSession>,
     fade: Option<FadeState>,
     keyboard_grabbed: bool,
@@ -118,6 +124,36 @@ impl X11Backend {
         conn.create_gc(overlay_gc, overlay_win, &CreateGCAux::new())
             .map_err(|e| e.to_string())?;
 
+        // Small click-through override-redirect window for the "Hover Mode" top-center box.
+        let hover_badge_win = conn.generate_id().map_err(|e| e.to_string())?;
+        conn.create_window(
+            overlay_depth,
+            hover_badge_win,
+            root,
+            0,
+            0,
+            116,
+            28,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            overlay_visual,
+            &aux,
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = shape::rectangles(
+            &conn,
+            SO::SET,
+            SK::INPUT,
+            x11rb::protocol::xproto::ClipOrdering::UNSORTED,
+            hover_badge_win,
+            0,
+            0,
+            &[],
+        );
+        let hover_badge_gc = conn.generate_id().map_err(|e| e.to_string())?;
+        conn.create_gc(hover_badge_gc, hover_badge_win, &CreateGCAux::new())
+            .map_err(|e| e.to_string())?;
+
         // Subscribe to XInput2 raw keyboard & mouse events on root for solo-tap detection.
         let _ = xinput::xi_query_version(&conn, 2, 0);
         let mask = EventMask {
@@ -139,11 +175,47 @@ impl X11Backend {
             overlay_gc,
             overlay_depth,
             overlay_visible: false,
+            hover_badge_win,
+            hover_badge_gc,
+            hover_badge_visible: false,
+            hover_badge_display: None,
             last_session: None,
             fade: None,
             keyboard_grabbed: false,
             tray,
         })
+    }
+
+    fn position_hover_badge(&mut self, force_render: bool) {
+        let (display, scale) = self.active_display_under_pointer();
+        if !force_render && self.hover_badge_display == Some(display) {
+            return;
+        }
+        let rect = hover_badge_rect(display);
+        let cfg_aux = x11rb::protocol::xproto::ConfigureWindowAux::new()
+            .x(rect.x.round() as i32)
+            .y(rect.y.round() as i32)
+            .width(rect.width.round().max(1.0) as u32)
+            .height(rect.height.round().max(1.0) as u32)
+            .stack_mode(x11rb::protocol::xproto::StackMode::ABOVE);
+        let _ = self.conn.configure_window(self.hover_badge_win, &cfg_aux);
+        let _ = self.conn.map_window(self.hover_badge_win);
+        let buf = render_hover_badge(scale);
+        put_rgba_image(
+            &self.conn,
+            self.hover_badge_win,
+            self.hover_badge_gc,
+            self.overlay_depth,
+            &buf,
+        );
+        self.hover_badge_visible = true;
+        self.hover_badge_display = Some(display);
+    }
+
+    fn sync_hover_badge_monitor(&mut self) {
+        if self.hover_badge_visible {
+            self.position_hover_badge(false);
+        }
     }
 
     fn set_keyboard_grab(&mut self, grab: bool) {
@@ -478,9 +550,17 @@ impl PlatformBackend for X11Backend {
         let _ = self.conn.flush();
     }
 
-    fn set_hover_indicator(&mut self, active: bool) {
+    fn set_hover_indicator(&mut self, active: bool, show_badge: bool) {
         self.set_keyboard_grab(active);
         self.tray.set_hover_active(active);
+        if active && show_badge {
+            self.position_hover_badge(!self.hover_badge_visible);
+        } else if self.hover_badge_visible {
+            let _ = self.conn.unmap_window(self.hover_badge_win);
+            let _ = self.conn.flush();
+            self.hover_badge_visible = false;
+            self.hover_badge_display = None;
+        }
     }
 }
 
@@ -751,14 +831,18 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
             }
         }
 
-        // 4. Advance fade-in animation & smooth Hover movement.
+        // 4. Advance overlay pop-up delay, fade-in animation, & smooth Hover movement.
         let now = Instant::now();
         let dt = now.duration_since(last_tick).as_secs_f32();
         last_tick = now;
+        if let Some(eff) = engine.tick_overlay_delay(dt) {
+            apply_x11_effects(&mut backend, &config, &logger, vec![eff]);
+        }
         backend.tick_fade(&config);
         if let Some(eff) = engine.tick_hover(dt) {
             apply_x11_effects(&mut backend, &config, &logger, vec![eff]);
         }
+        backend.sync_hover_badge_monitor();
 
         // 5. Repaint Settings window if dirty.
         if settings_visible && need_settings_paint {
@@ -834,6 +918,8 @@ fn handle_x11_settings_actions(
                 {
                     backend.update_overlay(session, config);
                 }
+                let hover_active = matches!(engine.mode(), AppMode::Hover(_));
+                backend.set_hover_indicator(hover_active, config.hover_show_indicator);
                 *need_paint = true;
             }
             SettingsAction::CloseToTray => {
@@ -905,7 +991,7 @@ fn apply_x11_effects(
                 backend.perform_mouse_action(action, point);
             }
             EngineEffect::HoverStateChanged { active } => {
-                backend.set_hover_indicator(active);
+                backend.set_hover_indicator(active, config.hover_show_indicator);
                 logger.log(LogEvent::ModeChanged {
                     mode: if active { "hover" } else { "idle" },
                 });

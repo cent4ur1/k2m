@@ -17,6 +17,9 @@ pub const MIN_SCROLL_SPEED: f32 = 1.0;
 pub const MAX_SCROLL_SPEED: f32 = 20.0;
 pub const DEFAULT_SCROLL_SPEED: f32 = 6.0;
 pub const DEFAULT_FADE_DURATION_MS: u32 = 160;
+pub const MIN_OVERLAY_DELAY_MS: u32 = 0;
+pub const MAX_OVERLAY_DELAY_MS: u32 = 1000;
+pub const DEFAULT_OVERLAY_DELAY_MS: u32 = 0;
 
 /// Grid click mode selected on the Actions settings page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,8 +116,13 @@ pub struct Config {
     pub fade_in_duration_ms: u32,
     pub click_mode: ClickMode,
     pub standard_hotkey: ModifierKey,
+    /// Delay in milliseconds (`0..=1000`) before displaying the Grid overlay after triggering.
+    #[serde(alias = "standard_overlay_delay_ms")]
+    pub overlay_delay_ms: u32,
     pub quick_modifier_family: ModifierFamily,
     pub hover_hotkey: ModifierKey,
+    /// When true, displays a small grey "Hover Mode" box at the top center of the active display.
+    pub hover_show_indicator: bool,
     pub hover_primary: HoverKeyBindings,
     pub hover_secondary: HoverKeyBindings,
     pub hover_speed_px_per_sec: f32,
@@ -139,8 +147,10 @@ impl Default for Config {
             fade_in_duration_ms: DEFAULT_FADE_DURATION_MS,
             click_mode: ClickMode::Standard,
             standard_hotkey: ModifierKey::LeftCommand,
+            overlay_delay_ms: DEFAULT_OVERLAY_DELAY_MS,
             quick_modifier_family: ModifierFamily::Command,
             hover_hotkey: ModifierKey::LeftOption,
+            hover_show_indicator: true,
             hover_primary: HoverKeyBindings::default_primary(),
             hover_secondary: HoverKeyBindings::default_secondary(),
             hover_speed_px_per_sec: DEFAULT_HOVER_SPEED,
@@ -156,6 +166,9 @@ impl Config {
     pub fn sanitize(&mut self) {
         self.opacity = clamp_opacity(self.opacity);
         self.fade_in_duration_ms = self.fade_in_duration_ms.clamp(40, 600);
+        self.overlay_delay_ms = self
+            .overlay_delay_ms
+            .clamp(MIN_OVERLAY_DELAY_MS, MAX_OVERLAY_DELAY_MS);
         if self.hover_speed_px_per_sec.is_nan() {
             self.hover_speed_px_per_sec = DEFAULT_HOVER_SPEED;
         } else {
@@ -513,6 +526,8 @@ mod tests {
             opacity: 0.72,
             click_mode: ClickMode::Quick,
             fade_in_enabled: false,
+            overlay_delay_ms: 450,
+            hover_show_indicator: false,
             ..Config::default()
         };
         cfg.sanitize();
@@ -522,5 +537,15 @@ mod tests {
         assert_eq!(loaded, cfg);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_clamps_overlay_delay() {
+        let mut cfg = Config {
+            overlay_delay_ms: 2500,
+            ..Config::default()
+        };
+        cfg.sanitize();
+        assert_eq!(cfg.overlay_delay_ms, MAX_OVERLAY_DELAY_MS);
     }
 }

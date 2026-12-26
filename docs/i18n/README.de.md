@@ -20,7 +20,7 @@
 - **30 Zeilen pro Spalte:** `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - **10 × 3-Unterraster** innerhalb der gewählten Zelle (`QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
 - **Deckkraft-Regler** von **10 %** (nahezu durchsichtig) bis **100 %** (Voreinstellungen: `10%`, `50%`, `100%`), der das gesamte Overlay einschließlich aktivierter Farben skaliert.
-- Optionale sanfte **Einblend-Animation** (~160 ms Ease-out).
+- Optionale sanfte **Einblend-Animation** (~160 ms Ease-out) sowie eine einstellbare **Einblendverzögerung des Rasters** (`0–1000 ms`, standardmäßig sofort; Tasten werden während der Verzögerung dennoch erkannt).
 
 ### 2. Solo-Tap-Modifier-Hotkeys & Klickmodi
 - Hotkeys nutzen die **linke oder rechte** Command/Win/Super-, Option/Alt- oder Control-Taste.
@@ -44,6 +44,7 @@
 - Der Mauszeiger bewegt sich flüssig, solange eine Richtungstaste gedrückt bleibt (mit Reglern für **Pointer speed** und **Mouse acceleration**), und stoppt beim Loslassen sofort.
 - Halten Sie **Space** + eine Hover-Richtungstaste zum Scrollen (Hoch scrollt nach oben, Runter nach unten, Links/Rechts horizontal), mit der Option **Smooth scroll** (weiches Touchpad-Scrollen vs. direkte Mausrad-Schritte) und dem Regler **Scroll speed**.
 - `G` führt einen Linksklick aus (`G` während der Bewegung gedrückt halten zum Ziehen/Drag-and-Drop) und `H` führt einen Rechtsklick aus, ohne den Hover-Modus zu verlassen.
+- Optionaler Schalter für einen **Hover-Mode-Hinweis**, der ein kleines graues `"Hover Mode"`-Feld oben mittig auf dem aktiven Bildschirm (unterhalb von Menüleiste / Notch) anzeigt, solange der Hover-Modus aktiv ist.
 - Sowohl **WASD** als auch die **Pfeiltasten** sind standardmäßig aktiv (in den Einstellungen nebeneinander in zwei Spalten dargestellt); jede Richtung lässt sich mit automatischer Konfliktprüfung frei belegen.
 
 ### 4. Einstellungen, Systemleiste & Datenschutz

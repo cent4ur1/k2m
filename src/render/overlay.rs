@@ -8,7 +8,7 @@ use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 
 use crate::core::config::Config;
 use crate::core::grid::{
-    COLUMN_COUNT, COLUMN_LABELS, DEFAULT_PALETTE, ROW_COUNT, ROW_LABELS, Rgb, SUBGRID_COLS,
+    COLUMN_COUNT, COLUMN_LABELS, DEFAULT_PALETTE, ROW_COUNT, ROW_LABELS, Rect, Rgb, SUBGRID_COLS,
     SUBGRID_LABELS, SUBGRID_ROWS, overlay_alphas, resolve_column_tint,
 };
 use crate::core::state::{GridSession, GridStage};
@@ -17,6 +17,12 @@ use crate::render::canvas::RgbaBuffer;
 const WHITE: Rgb = Rgb::new(255, 255, 255);
 const LABEL_SHADOW: Rgb = Rgb::new(14, 16, 20);
 const SUBGRID_PANEL_DARK: Rgb = Rgb::new(22, 26, 32);
+
+pub const HOVER_BADGE_WIDTH_PTS: f64 = 116.0;
+pub const HOVER_BADGE_HEIGHT_PTS: f64 = 28.0;
+pub const HOVER_BADGE_TOP_MARGIN_PTS: f64 = 10.0;
+const HOVER_BADGE_BG: Rgb = Rgb::new(66, 70, 78);
+const HOVER_BADGE_BORDER: Rgb = Rgb::new(146, 152, 162);
 
 /// Cached rasterized coverage bitmap for a single ASCII glyph at a specific pixel height.
 struct RasterGlyph {
@@ -304,6 +310,86 @@ pub fn render_overlay(params: OverlayRenderParams) -> RgbaBuffer {
     buf
 }
 
+/// Computes the top-middle screen rectangle (in logical display coordinates) for the "Hover Mode" box.
+/// Pass the usable/visible display area (below menu bar / notch when available) so the badge is never clipped.
+pub fn hover_badge_rect(visible_display: Rect) -> Rect {
+    let w = HOVER_BADGE_WIDTH_PTS.min(visible_display.width);
+    let h = HOVER_BADGE_HEIGHT_PTS.min(visible_display.height);
+    let x = visible_display.x + (visible_display.width - w) * 0.5;
+    let y = visible_display.y + HOVER_BADGE_TOP_MARGIN_PTS;
+    Rect::new(x, y, w, h)
+}
+
+/// Renders a small square-cornered grey box displaying crisp, ink-centered `"Hover Mode"` text.
+pub fn render_hover_badge(scale_factor: f32) -> RgbaBuffer {
+    let scale = scale_factor.max(1.0);
+    let phys_w = (HOVER_BADGE_WIDTH_PTS * f64::from(scale)).round().max(1.0) as u32;
+    let phys_h = (HOVER_BADGE_HEIGHT_PTS * f64::from(scale)).round().max(1.0) as u32;
+    let border_px = (scale.round() as i32).max(1);
+
+    let mut buf = RgbaBuffer::new_transparent(phys_w, phys_h);
+    buf.fill_rect_rgb(0, 0, phys_w as i32, phys_h as i32, HOVER_BADGE_BG, 0.90);
+    buf.stroke_rect_rgb(
+        [0, 0, phys_w as i32, phys_h as i32],
+        border_px,
+        HOVER_BADGE_BORDER,
+        0.85,
+    );
+
+    let label = "Hover Mode";
+    let font = overlay_font();
+    let px_height = 13.5 * scale;
+    let font_scale = PxScale::from(px_height);
+    let scaled = font.as_scaled(font_scale);
+
+    // Lay out outlined glyphs first so we can center the exact visual ink bounding box.
+    let mut pen_x = 0.0f32;
+    let mut prev: Option<ab_glyph::GlyphId> = None;
+    let mut outlined_glyphs = Vec::with_capacity(label.len());
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+
+    for ch in label.chars() {
+        let gid = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            pen_x += scaled.kern(p, gid);
+        }
+        let glyph = gid.with_scale_and_position(font_scale, ab_glyph::point(pen_x, 0.0));
+        if let Some(outlined) = font.outline_glyph(glyph) {
+            let b = outlined.px_bounds();
+            min_x = min_x.min(b.min.x);
+            min_y = min_y.min(b.min.y);
+            max_x = max_x.max(b.max.x);
+            max_y = max_y.max(b.max.y);
+            outlined_glyphs.push(outlined);
+        }
+        pen_x += scaled.h_advance(gid);
+        prev = Some(gid);
+    }
+
+    if min_x.is_finite() && min_y.is_finite() {
+        let ink_cx = (min_x + max_x) * 0.5;
+        let ink_cy = (min_y + max_y) * 0.5;
+        let offset_x = (phys_w as f32 * 0.5 - ink_cx).round() as i32;
+        let offset_y = (phys_h as f32 * 0.5 - ink_cy).round() as i32;
+
+        for outlined in outlined_glyphs {
+            let b = outlined.px_bounds();
+            let gx0 = b.min.x.floor() as i32 + offset_x;
+            let gy0 = b.min.y.floor() as i32 + offset_y;
+            outlined.draw(|gx, gy, cov| {
+                let px = gx0 + gx as i32;
+                let py = gy0 + gy as i32;
+                buf.blend_straight(px, py, 248, 250, 252, cov.clamp(0.0, 1.0));
+            });
+        }
+    }
+
+    buf
+}
+
 fn build_glyph_cache(px_height: f32) -> HashMap<char, RasterGlyph> {
     let mut map = HashMap::with_capacity(32);
     for row_str in ROW_LABELS {
@@ -521,5 +607,32 @@ mod tests {
             GridStage::AwaitingSubCell { col: 2, row: 12 },
         ));
         assert_ne!(base.data, sub.data);
+    }
+
+    #[test]
+    fn hover_badge_rect_is_centered_at_top_of_display() {
+        let display = Rect::new(100.0, 50.0, 1920.0, 1080.0);
+        let r = hover_badge_rect(display);
+        assert_eq!(r.width, HOVER_BADGE_WIDTH_PTS);
+        assert_eq!(r.height, HOVER_BADGE_HEIGHT_PTS);
+        assert!(((r.x + r.width * 0.5) - (display.x + display.width * 0.5)).abs() < 1e-4);
+        assert!((r.y - (display.y + HOVER_BADGE_TOP_MARGIN_PTS)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn hover_badge_renders_opaque_grey_box_with_white_text() {
+        let buf = render_hover_badge(2.0);
+        assert_eq!(buf.width, (HOVER_BADGE_WIDTH_PTS * 2.0) as u32);
+        assert_eq!(buf.height, (HOVER_BADGE_HEIGHT_PTS * 2.0) as u32);
+        // Border pixel at top-left should be visible grey.
+        assert!(buf.data[3] > 200);
+        // Interior should contain bright white text pixels from "Hover Mode".
+        let has_bright_white = buf
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[0] > 220 && px[1] > 220 && px[2] > 220 && px[3] > 220);
+        assert!(has_bright_white);
     }
 }

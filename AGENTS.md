@@ -84,7 +84,7 @@ k2m/
 - Each cell displays its column key and row key in crisp thin white labels separated cleanly inside the cell, divided by thin white grid lines.
 - **Clear by default + custom 5-color palette**: The overlay renders clear by default (no rainbow hue). Users can optionally enable 5 customizable column colors (`1`–`5`, left-to-right or mirrored) edited via vertical color swatches (single-click to select, double-click for hex `#RRGGBB`) and a square HSV color picker with RGB `0..255` sliders/inputs.
 - **Opacity slider**: 10% (`0.10`) to 100% (`1.00`) with `10%`, `50%`, and `100%` presets, scaling the entire overlay including any enabled tints. At 10% the overlay is nearly transparent.
-- **Fade-in animation**: Optional, visibly animates opacity from 0 to target using an ease-out curve (~160 ms).
+- **Fade-in animation & pop-up delay**: Optional fade-in animation (~160 ms ease-out) plus a configurable `0–1000 ms` pop-up delay slider (`overlay_delay_ms`, default `0 ms`) before showing the grid overlay (keys still register during the delay).
 
 ### 2. Input & Click Modes
 - **3-key targeting**: Column key -> Row key -> Sub-grid key (`10 x 3` keyboard layout inside the chosen cell: `QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
@@ -110,6 +110,7 @@ k2m/
 - Holding a direction key moves the pointer smoothly (with configurable **Pointer speed** and **Mouse acceleration** sliders); releasing stops movement and resets acceleration immediately.
 - Holding `Space` + a movement key acts as the scroll wheel (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth pixels vs. instant wheel steps) and a **Scroll speed** slider.
 - `G` presses/releases the left mouse button (tap to left-click, hold `G` while moving to drag-click); `H` performs a right-click (remaining in Hover mode).
+- Optional **Hover Mode indicator box** toggle (`hover_show_indicator`, default on): shows a small, click-through, non-activating grey `"Hover Mode"` box at the top center of the active display's usable area (below the macOS menu bar / camera notch) while Hover mode is active, following the cursor across monitors.
 - Default movement keys: **both** `WASD` and Arrow keys, presented side-by-side in two columns in Settings, with full user customization for Up, Down, Left, and Right.
 - Conflict prevention: No overlap allowed between Grid and Hover hotkeys (including either side of a Quick modifier pair), or between Hover movement keys, `G`/`H`, `Esc`, and duplicate directions.
 

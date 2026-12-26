@@ -40,7 +40,10 @@ use crate::platform::{
 };
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
-use crate::render::overlay::{OverlayRenderParams, render_overlay};
+use crate::render::overlay::{
+    HOVER_BADGE_HEIGHT_PTS, HOVER_BADGE_TOP_MARGIN_PTS, HOVER_BADGE_WIDTH_PTS, OverlayRenderParams,
+    render_hover_badge, render_overlay,
+};
 use crate::ui::settings::{
     SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
 };
@@ -79,6 +82,12 @@ struct WaylandAppState {
     overlay_configured: bool,
     overlay_size: (u32, u32),
     overlay_keys: Vec<(u32, bool)>,
+
+    // Hover mode indicator wlr-layer-shell surface state
+    hover_badge_surface: Option<wl_surface::WlSurface>,
+    hover_badge_layer_surface: Option<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1>,
+    hover_badge_configured: bool,
+    hover_badge_needs_draw: bool,
 }
 
 impl WaylandAppState {
@@ -106,6 +115,10 @@ impl WaylandAppState {
             overlay_configured: false,
             overlay_size: (1920, 1080),
             overlay_keys: Vec::new(),
+            hover_badge_surface: None,
+            hover_badge_layer_surface: None,
+            hover_badge_configured: false,
+            hover_badge_needs_draw: false,
         }
     }
 }
@@ -376,10 +389,15 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for WaylandAppState
         } = event
         {
             layer.ack_configure(serial);
-            if width > 0 && height > 0 {
-                state.overlay_size = (width, height);
+            if state.overlay_layer_surface.as_ref() == Some(layer) {
+                if width > 0 && height > 0 {
+                    state.overlay_size = (width, height);
+                }
+                state.overlay_configured = true;
+            } else if state.hover_badge_layer_surface.as_ref() == Some(layer) {
+                state.hover_badge_configured = true;
+                state.hover_badge_needs_draw = true;
             }
-            state.overlay_configured = true;
         }
     }
 }
@@ -835,8 +853,55 @@ impl PlatformBackend for WaylandBackend {
         }
     }
 
-    fn set_hover_indicator(&mut self, active: bool) {
+    fn set_hover_indicator(&mut self, active: bool, show_badge: bool) {
         self.tray.set_hover_active(active);
+        if active && show_badge {
+            if self.state.hover_badge_surface.is_none()
+                && let (Some(compositor), Some(layer_shell)) =
+                    (&self.state.compositor, &self.state.layer_shell)
+            {
+                let surf = compositor.create_surface(&self.qh, ());
+                let empty_region = compositor.create_region(&self.qh, ());
+                surf.set_input_region(Some(&empty_region));
+                empty_region.destroy();
+
+                let layer = layer_shell.get_layer_surface(
+                    &surf,
+                    None,
+                    zwlr_layer_shell_v1::Layer::Overlay,
+                    "k2m-hover-badge".to_string(),
+                    &self.qh,
+                    (),
+                );
+                layer.set_anchor(zwlr_layer_shell_v1::Anchor::Top);
+                layer.set_size(HOVER_BADGE_WIDTH_PTS as u32, HOVER_BADGE_HEIGHT_PTS as u32);
+                layer.set_margin(HOVER_BADGE_TOP_MARGIN_PTS as i32, 0, 0, 0);
+                layer.set_exclusive_zone(-1);
+                layer
+                    .set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
+                surf.commit();
+
+                self.state.hover_badge_surface = Some(surf);
+                self.state.hover_badge_layer_surface = Some(layer);
+                self.state.hover_badge_configured = false;
+                self.state.hover_badge_needs_draw = false;
+            }
+            if self.state.hover_badge_configured
+                && let Some(surf) = self.state.hover_badge_surface.clone()
+            {
+                let buf = render_hover_badge(1.0);
+                self.attach_shm_buffer(&surf, &buf);
+            }
+        } else {
+            if let Some(layer) = self.state.hover_badge_layer_surface.take() {
+                layer.destroy();
+            }
+            if let Some(surf) = self.state.hover_badge_surface.take() {
+                surf.destroy();
+            }
+            self.state.hover_badge_configured = false;
+            self.state.hover_badge_needs_draw = false;
+        }
     }
 }
 
@@ -913,6 +978,13 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
 
     loop {
         let _ = event_queue.dispatch_pending(&mut backend.state);
+        if backend.state.hover_badge_configured && backend.state.hover_badge_needs_draw {
+            backend.state.hover_badge_needs_draw = false;
+            if let Some(surf) = backend.state.hover_badge_surface.clone() {
+                let buf = render_hover_badge(1.0);
+                backend.attach_shm_buffer(&surf, &buf);
+            }
+        }
         let _ = conn.flush();
 
         // Handle compositor close request on Settings window by hiding to tray.
@@ -1019,10 +1091,13 @@ pub fn run(mut config: Config, logger: AppLogger, options: LaunchOptions) -> Res
             }
         }
 
-        // Advance fade-in and Hover movement.
+        // Advance overlay pop-up delay, fade-in, and Hover movement.
         let now = Instant::now();
         let dt = now.duration_since(last_tick).as_secs_f32();
         last_tick = now;
+        if let Some(eff) = engine.tick_overlay_delay(dt) {
+            apply_wayland_effects(&mut backend, &config, &logger, vec![eff]);
+        }
         backend.tick_fade(&config);
         if let Some(eff) = engine.tick_hover(dt) {
             apply_wayland_effects(&mut backend, &config, &logger, vec![eff]);
@@ -1146,6 +1221,8 @@ fn process_wayland_settings_actions(
                 {
                     backend.update_overlay(session, config);
                 }
+                let hover_active = matches!(engine.mode(), AppMode::Hover(_));
+                backend.set_hover_indicator(hover_active, config.hover_show_indicator);
                 *need_paint = true;
             }
             SettingsAction::CloseToTray => {
@@ -1251,7 +1328,7 @@ fn apply_wayland_effects(
                 }
             }
             EngineEffect::HoverStateChanged { active } => {
-                backend.set_hover_indicator(active);
+                backend.set_hover_indicator(active, config.hover_show_indicator);
                 logger.log(LogEvent::ModeChanged {
                     mode: if active { "hover" } else { "idle" },
                 });

@@ -65,7 +65,9 @@ use crate::platform::{
 };
 use crate::render::canvas::RgbaBuffer;
 use crate::render::egui_software::EguiSoftwareRenderer;
-use crate::render::overlay::{OverlayRenderParams, render_overlay};
+use crate::render::overlay::{
+    OverlayRenderParams, hover_badge_rect, render_hover_badge, render_overlay,
+};
 use crate::ui::settings::{
     SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsAction, SettingsState, logical_to_egui_key,
 };
@@ -128,6 +130,9 @@ pub struct WindowsBackend {
     overlay_size: (i32, i32),
     overlay_pos: (i32, i32),
     overlay_visible: bool,
+    hover_badge_hwnd: HWND,
+    hover_badge_visible: bool,
+    hover_badge_display: Option<Rect>,
     last_session: Option<GridSession>,
     last_scale: f32,
     fade: Option<FadeState>,
@@ -136,11 +141,14 @@ pub struct WindowsBackend {
 }
 
 impl WindowsBackend {
-    fn upload_layered_frame(&self, alpha_mult: f32) {
-        let Some(bgra) = &self.overlay_bgra else {
-            return;
-        };
-        let (w, h) = self.overlay_size;
+    fn upload_layered_to(
+        hwnd: HWND,
+        pos: (i32, i32),
+        size: (i32, i32),
+        bgra: &[u8],
+        alpha_mult: f32,
+    ) {
+        let (w, h) = size;
         if w <= 0 || h <= 0 {
             return;
         }
@@ -161,10 +169,7 @@ impl WindowsBackend {
             if !hbm.is_null() && !bits.is_null() {
                 std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
                 let old = SelectObject(mem_dc, hbm);
-                let pt_dst = POINT {
-                    x: self.overlay_pos.0,
-                    y: self.overlay_pos.1,
-                };
+                let pt_dst = POINT { x: pos.0, y: pos.1 };
                 let sz = SIZE { cx: w, cy: h };
                 let pt_src = POINT { x: 0, y: 0 };
                 let blend = BLENDFUNCTION {
@@ -174,21 +179,90 @@ impl WindowsBackend {
                     AlphaFormat: AC_SRC_ALPHA as u8,
                 };
                 UpdateLayeredWindow(
-                    self.overlay_hwnd,
-                    screen_dc,
-                    &pt_dst,
-                    &sz,
-                    mem_dc,
-                    &pt_src,
-                    0,
-                    &blend,
-                    ULW_ALPHA,
+                    hwnd, screen_dc, &pt_dst, &sz, mem_dc, &pt_src, 0, &blend, ULW_ALPHA,
                 );
                 SelectObject(mem_dc, old);
                 DeleteObject(hbm);
             }
             DeleteDC(mem_dc);
             ReleaseDC(null_mut(), screen_dc);
+        }
+    }
+
+    fn upload_layered_frame(&self, alpha_mult: f32) {
+        let Some(bgra) = &self.overlay_bgra else {
+            return;
+        };
+        Self::upload_layered_to(
+            self.overlay_hwnd,
+            self.overlay_pos,
+            self.overlay_size,
+            bgra,
+            alpha_mult,
+        );
+    }
+
+    fn active_work_area_under_pointer(&self) -> (Rect, f32) {
+        // SAFETY: Standard Win32 monitor work-area query under cursor.
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let r = mi.rcWork;
+                let dpi = GetDpiForWindow(self.hover_badge_hwnd).max(96);
+                return (
+                    Rect::new(
+                        f64::from(r.left),
+                        f64::from(r.top),
+                        f64::from((r.right - r.left).max(1)),
+                        f64::from((r.bottom - r.top).max(1)),
+                    ),
+                    dpi as f32 / 96.0,
+                );
+            }
+        }
+        self.active_display_under_pointer()
+    }
+
+    fn position_hover_badge(&mut self, force_render: bool) {
+        let (work, scale) = self.active_work_area_under_pointer();
+        if !force_render && self.hover_badge_display == Some(work) {
+            return;
+        }
+        let buf = render_hover_badge(scale);
+        let bw = buf.width as i32;
+        let bh = buf.height as i32;
+        let top_margin =
+            (crate::render::overlay::HOVER_BADGE_TOP_MARGIN_PTS * f64::from(scale)).round() as i32;
+        let bx = work.x.round() as i32 + (work.width.round() as i32 - bw) / 2;
+        let by = work.y.round() as i32 + top_margin;
+        let bgra = buf.to_bgra_premul();
+        let _ = hover_badge_rect(work);
+
+        // SAFETY: Positions and shows non-activating click-through Hover Mode badge.
+        unsafe {
+            SetWindowPos(
+                self.hover_badge_hwnd,
+                -1isize as HWND,
+                bx,
+                by,
+                bw,
+                bh,
+                SWP_NOACTIVATE,
+            );
+            ShowWindow(self.hover_badge_hwnd, SW_SHOWNOACTIVATE);
+        }
+        Self::upload_layered_to(self.hover_badge_hwnd, (bx, by), (bw, bh), &bgra, 1.0);
+        self.hover_badge_visible = true;
+        self.hover_badge_display = Some(work);
+    }
+
+    fn sync_hover_badge_monitor(&mut self) {
+        if self.hover_badge_visible {
+            self.position_hover_badge(false);
         }
     }
 
@@ -392,7 +466,7 @@ impl PlatformBackend for WindowsBackend {
         }
     }
 
-    fn set_hover_indicator(&mut self, active: bool) {
+    fn set_hover_indicator(&mut self, active: bool, show_badge: bool) {
         update_tray_tooltip(
             self.tray_hwnd,
             self.tray_icon,
@@ -402,6 +476,16 @@ impl PlatformBackend for WindowsBackend {
                 "Key to Mouse (K2M)"
             },
         );
+        if active && show_badge {
+            self.position_hover_badge(!self.hover_badge_visible);
+        } else if self.hover_badge_visible {
+            // SAFETY: Hides our owned Hover badge window.
+            unsafe {
+                ShowWindow(self.hover_badge_hwnd, SW_HIDE);
+            }
+            self.hover_badge_visible = false;
+            self.hover_badge_display = None;
+        }
     }
 }
 
@@ -567,7 +651,8 @@ impl WinRuntime {
                     self.backend.perform_mouse_action(action, point);
                 }
                 EngineEffect::HoverStateChanged { active } => {
-                    self.backend.set_hover_indicator(active);
+                    self.backend
+                        .set_hover_indicator(active, self.config.hover_show_indicator);
                     self.logger.log(LogEvent::ModeChanged {
                         mode: if active { "hover" } else { "idle" },
                     });
@@ -696,6 +781,9 @@ impl WinRuntime {
                         self.logger.log(LogEvent::ConfigSaved);
                     }
                     self.backend.rerender_current_overlay(&self.config);
+                    let hover_active = matches!(self.engine.mode(), AppMode::Hover(_));
+                    self.backend
+                        .set_hover_indicator(hover_active, self.config.hover_show_indicator);
                     need_repaint = true;
                 }
                 SettingsAction::CloseToTray => {
@@ -850,10 +938,14 @@ unsafe extern "system" fn settings_wnd_proc(
                     let now = Instant::now();
                     let dt = now.duration_since(rt.last_tick).as_secs_f32();
                     rt.last_tick = now;
+                    if let Some(eff) = rt.engine.tick_overlay_delay(dt) {
+                        rt.apply_effects(vec![eff]);
+                    }
                     rt.backend.tick_fade();
                     if let Some(eff) = rt.engine.tick_hover(dt) {
                         rt.apply_effects(vec![eff]);
                     }
+                    rt.backend.sync_hover_badge_monitor();
                 }
             });
             return 0;
@@ -1138,6 +1230,25 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
             return Err("Failed to create Windows overlay window".into());
         }
 
+        let badge_title = wide("K2M Hover Indicator");
+        let hover_badge_hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            ov_class_name.as_ptr(),
+            badge_title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            100,
+            32,
+            null_mut(),
+            null_mut(),
+            hinstance,
+            null(),
+        );
+        if hover_badge_hwnd.is_null() {
+            return Err("Failed to create Windows hover indicator window".into());
+        }
+
         let set_title = wide("Key to Mouse");
         let settings_hwnd = CreateWindowExW(
             0,
@@ -1190,6 +1301,9 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
             overlay_size: (0, 0),
             overlay_pos: (0, 0),
             overlay_visible: false,
+            hover_badge_hwnd,
+            hover_badge_visible: false,
+            hover_badge_display: None,
             last_session: None,
             last_scale: 1.0,
             fade: None,

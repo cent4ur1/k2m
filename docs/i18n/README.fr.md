@@ -20,7 +20,7 @@
 - **30 lignes par colonne :** `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - **Sous-grille 10 × 3** à l'intérieur de la cellule choisie (`QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
 - **Curseur d'opacité** de **10 %** (quasi transparent) à **100 %** (préréglages : `10%`, `50%`, `100%`), redimensionnant l'ensemble de la superposition y compris les teintes activées.
-- **Animation d'apparition en fondu** optionnelle (~160 ms ease-out).
+- **Animation d'apparition en fondu** optionnelle (~160 ms ease-out) et **délai d'apparition de la grille** réglable (`0–1000 ms`, instantané par défaut ; les touches restent prises en compte pendant le délai).
 
 ### 2. Raccourcis de touche modificatrice seule et modes de clic
 - Les raccourcis utilisent Command/Win/Super, Option/Alt ou Control (**gauche ou droit**).
@@ -44,6 +44,7 @@
 - Le pointeur se déplace avec fluidité tant qu'une touche directionnelle est maintenue (avec curseurs **Pointer speed** et **Mouse acceleration**) et s'arrête immédiatement au relâchement.
 - Maintenez **Space** + une touche directionnelle Hover pour faire défiler comme avec une molette (Haut défile vers le haut, Bas vers le bas, Gauche/Droite à l'horizontale), avec l'option **Smooth scroll** (défilement fluide type pavé tactile ou crans instantanés) et le curseur **Scroll speed**.
 - `G` effectue un clic gauche (maintenez `G` en vous déplaçant pour glisser-déposer) et `H` effectue un clic droit tout en restant en mode Hover.
+- Option d'**indicateur Hover Mode** affichant un petit encadré gris `"Hover Mode"` en haut au centre de l'écran actif (sous la barre de menus / l'encoche) lorsque le mode Hover est actif.
 - **WASD** et les **touches fléchées** fonctionnent tous deux par défaut (affichés côte à côte en deux colonnes dans les paramètres), et chaque direction est personnalisable avec prévention automatique des conflits.
 
 ### 4. Paramètres, barre système et confidentialité

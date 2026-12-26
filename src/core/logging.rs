@@ -238,11 +238,11 @@ mod tests {
 
     #[test]
     fn bug_report_url_encodes_version_and_os() {
-        let url = build_bug_report_url("0.1.0", "macOS 15.2 (arm64)");
+        let url = build_bug_report_url("1.0.0", "macOS 15.2 (arm64)");
         assert!(
             url.starts_with("https://github.com/cent4ur1/k2m/issues/new?template=bug_report.yml")
         );
-        assert!(url.contains("version=0.1.0"));
+        assert!(url.contains("version=1.0.0"));
         assert!(url.contains("os=macOS%2015.2%20%28arm64%29"));
     }
 }

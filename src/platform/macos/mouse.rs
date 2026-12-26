@@ -78,6 +78,29 @@ pub fn active_display_under_pointer(mtm: MainThreadMarker) -> (Rect, f32) {
     )
 }
 
+/// Finds the usable/visible area (below the macOS menu bar & camera notch) of the display
+/// currently containing the pointer, in CoreGraphics top-left coordinates.
+pub fn active_display_visible_under_pointer(mtm: MainThreadMarker) -> (Rect, f32) {
+    let pointer = current_pointer_cg();
+    let screens = NSScreen::screens(mtm);
+    for screen in screens.iter() {
+        let full = ns_rect_to_cg_rect(screen.frame());
+        if full.contains(pointer) {
+            return (
+                ns_rect_to_cg_rect(screen.visibleFrame()),
+                screen.backingScaleFactor() as f32,
+            );
+        }
+    }
+    if let Some(main) = NSScreen::mainScreen(mtm) {
+        return (
+            ns_rect_to_cg_rect(main.visibleFrame()),
+            main.backingScaleFactor() as f32,
+        );
+    }
+    active_display_under_pointer(mtm)
+}
+
 /// Computes the bounding rectangle covering all connected screens to clamp relative Hover motion.
 fn desktop_bounds_cg(mtm: MainThreadMarker) -> Rect {
     let screens = NSScreen::screens(mtm);

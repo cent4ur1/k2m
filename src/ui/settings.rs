@@ -4,8 +4,8 @@ use egui::epaint::{Mesh, Vertex};
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
 
 use crate::core::config::{
-    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_SPEED, MAX_SCROLL_SPEED,
-    MIN_HOVER_ACCEL, MIN_HOVER_SPEED, MIN_SCROLL_SPEED,
+    ClickMode, Config, HoverKeyColumn, MAX_HOVER_ACCEL, MAX_HOVER_SPEED, MAX_OVERLAY_DELAY_MS,
+    MAX_SCROLL_SPEED, MIN_HOVER_ACCEL, MIN_HOVER_SPEED, MIN_OVERLAY_DELAY_MS, MIN_SCROLL_SPEED,
 };
 use crate::core::grid::{
     COLUMN_COUNT, COLUMN_LABELS, MAX_OPACITY, MIN_OPACITY, Rgb, overlay_alphas, resolve_column_tint,
@@ -425,7 +425,7 @@ impl SettingsState {
         section_header(
             ui,
             "Appearance",
-            "Clear overlay by default. Adjust opacity (10% to 100%), optional 5-color hues, and fade-in.",
+            "Clear overlay by default. Adjust opacity (10% to 100%), optional 5-color hues, fade-in, and pop-up delay.",
         );
 
         // 1. Opacity card with 10%, 50%, 100% presets + live preview.
@@ -791,11 +791,11 @@ impl SettingsState {
 
         ui.add_space(10.0);
 
-        // 3. Fade-in animation card.
+        // 3. Animation & Timing card (fade-in + 0-1000 ms overlay pop-up delay).
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Animation").strong());
+                    ui.label(RichText::new("Animation & Timing").strong());
                     if ui
                         .checkbox(
                             &mut config.fade_in_enabled,
@@ -822,6 +822,32 @@ impl SettingsState {
                     }
                 });
             });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Overlay pop-up delay:");
+                ui.spacing_mut().slider_width = 210.0;
+                let slider = egui::Slider::new(
+                    &mut config.overlay_delay_ms,
+                    MIN_OVERLAY_DELAY_MS..=MAX_OVERLAY_DELAY_MS,
+                )
+                .suffix(" ms")
+                .step_by(10.0);
+                if ui.add(slider).changed() {
+                    config.sanitize();
+                    actions.push(SettingsAction::ConfigChanged);
+                }
+                if config.overlay_delay_ms == 0 {
+                    ui.label(RichText::new("Instant").small().color(theme::TEXT_MUTED));
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Wait before displaying the grid overlay (0–1000 ms). Keys still register during the delay.",
+                )
+                .small()
+                .color(theme::TEXT_SECONDARY),
+            );
         });
     }
 
@@ -1025,6 +1051,20 @@ impl SettingsState {
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
+                    ui.label("Indicator overlay:");
+                    ui.horizontal(|ui| {
+                        if ui
+                            .checkbox(
+                                &mut config.hover_show_indicator,
+                                "Show \"Hover Mode\" box at top center of screen",
+                            )
+                            .changed()
+                        {
+                            actions.push(SettingsAction::ConfigChanged);
+                        }
+                    });
+                    ui.end_row();
+
                     ui.label("Pointer speed:");
                     ui.horizontal(|ui| {
                         ui.spacing_mut().slider_width = 220.0;
@@ -1810,6 +1850,41 @@ mod tests {
         assert_eq!(buf.width, (SETTINGS_WIDTH_PTS * 2.0) as u32);
         assert_eq!(buf.height, (SETTINGS_HEIGHT_PTS * 2.0) as u32);
         if let Ok(out_path) = std::env::var("K2M_TEST_HEX_PREVIEW") {
+            buf.save_png(std::path::Path::new(&out_path)).unwrap();
+        }
+    }
+
+    #[test]
+    fn appearance_animation_and_delay_card_renders_cleanly() {
+        let ctx = egui::Context::default();
+        let mut renderer = EguiSoftwareRenderer::new();
+        let mut state = SettingsState::new(OsKind::MacOs);
+        state.active_tab = SettingsTab::Appearance;
+        let mut cfg = Config {
+            overlay_delay_ms: 250,
+            ..Config::default()
+        };
+        let caps = sample_caps();
+
+        let mut last_buf = None;
+        for _ in 0..2 {
+            let (buf, _) = render_egui_frame(
+                &ctx,
+                &mut renderer,
+                SETTINGS_WIDTH_PTS,
+                880.0,
+                2.0,
+                theme::CLEAR_PREMUL,
+                |ctx| {
+                    let _ = state.ui(ctx, &mut cfg, &caps, false);
+                },
+            );
+            last_buf = Some(buf);
+        }
+        let buf = last_buf.unwrap();
+        assert_eq!(buf.width, (SETTINGS_WIDTH_PTS * 2.0) as u32);
+        assert_eq!(buf.height, (880.0 * 2.0) as u32);
+        if let Ok(out_path) = std::env::var("K2M_TEST_APPEARANCE_FULL") {
             buf.save_png(std::path::Path::new(&out_path)).unwrap();
         }
     }

@@ -20,7 +20,7 @@
 - **30 linhas por coluna:** `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - **Subgrade 10 × 3** dentro da célula escolhida (`QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
 - **Controle deslizante de opacidade** de **10%** (quase transparente) a **100%** (predefinições: `10%`, `50%`, `100%`), ajustando toda a sobreposição incluindo quaisquer cores ativadas.
-- **Animação suave de surgimento (fade-in)** opcional (~160 ms ease-out).
+- **Animação suave de surgimento (fade-in)** opcional (~160 ms ease-out) e **atraso de exibição da grade** configurável (`0–1000 ms`, instantâneo por padrão; as teclas continuam funcionando durante o atraso).
 
 ### 2. Atalhos de toque único com modificadores e modos de clique
 - Os atalhos usam Command/Win/Super, Option/Alt ou Control (**esquerdo ou direito**).
@@ -44,6 +44,7 @@
 - O ponteiro se move suavemente enquanto uma tecla de direção é mantida pressionada (com controles deslizantes **Pointer speed** e **Mouse acceleration**) e para imediatamente ao soltar.
 - Mantenha **Space** + qualquer tecla de direção do Hover para rolar (Cima rola para cima, Baixo para baixo, Esquerda/Direita rola horizontalmente), com a opção **Smooth scroll** (rolagem suave estilo touchpad ou passos instantâneos da roda) e o controle **Scroll speed**.
 - `G` faz clique esquerdo (segure `G` enquanto se move para arrastar) e `H` faz clique direito mantendo-se no modo Hover.
+- Alternador opcional do **indicador de Hover Mode** que exibe uma pequena caixa cinza `"Hover Mode"` no topo central da tela ativa (abaixo da barra de menus / entalhe) enquanto o modo Hover está ativo.
 - Tanto **WASD** quanto as **teclas de seta** funcionam por padrão (mostradas lado a lado em duas colunas nas Configurações), e cada direção pode ser personalizada com prevenção automática de conflitos.
 
 ### 4. Configurações, bandeja do sistema e privacidade

@@ -20,7 +20,7 @@
 - **30 rows per column:** `Q W E R T Y U I O P A S D F G H J K L ; Z X C V B N M , . /`
 - **10 × 3 sub-grid** inside the chosen cell (`QWERTYUIOP` / `ASDFGHJKL;` / `ZXCVBNM,./`).
 - **Opacity slider** from **10%** (nearly transparent) to **100%** (presets: `10%`, `50%`, `100%`), scaling the entire overlay including any enabled tints.
-- Optional smooth **fade-in animation** (~160 ms ease-out).
+- Optional smooth **fade-in animation** (~160 ms ease-out) and configurable **overlay pop-up delay** (`0–1000 ms`, instant by default; keys still register during the delay).
 
 ### 2. Solo-Tap Modifier Hotkeys & Click Modes
 - Hotkeys use **Left or Right** Command/Win/Super, Option/Alt, or Control.
@@ -44,6 +44,7 @@
 - Pointer moves smoothly while a direction key is held (with adjustable **Pointer speed** and **Mouse acceleration** sliders) and stops immediately upon release.
 - Hold **Space** + any Hover movement key to scroll (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth glide vs. instant wheel steps) and a **Scroll speed** slider.
 - `G` left-clicks (hold `G` while moving to drag-click) and `H` right-clicks while staying in Hover mode.
+- Optional **Hover Mode indicator** toggle displaying a small grey `"Hover Mode"` box at the top center of the active screen (positioned cleanly below the menu bar / notch) while Hover mode is active.
 - Both **WASD** and **Arrow keys** work by default (shown side by side in two columns in Settings) and every direction can be customized with automatic conflict prevention.
 
 ### 4. Settings, Tray & Privacy

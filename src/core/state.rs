@@ -118,12 +118,20 @@ pub enum EngineEffect {
     },
 }
 
+/// Pending delayed Grid overlay pop-up countdown managed purely inside `InputEngine`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PendingOverlayShow {
+    remaining_secs: f32,
+    animate_fade: bool,
+}
+
 /// Pure, deterministic state machine coordinating solo-tap detection, Grid mode, and Hover mode.
 #[derive(Debug, Clone, Default)]
 pub struct InputEngine {
     mode: AppMode,
     tap_detector: SoloTapDetector,
     suspended_for_capture: bool,
+    pending_overlay: Option<PendingOverlayShow>,
 }
 
 impl InputEngine {
@@ -137,6 +145,10 @@ impl InputEngine {
 
     pub fn is_active(&self) -> bool {
         !matches!(self.mode, AppMode::Idle)
+    }
+
+    pub fn has_pending_overlay(&self) -> bool {
+        self.pending_overlay.is_some()
     }
 
     pub fn is_hover_moving(&self) -> bool {
@@ -212,8 +224,11 @@ impl InputEngine {
         let mut effects = Vec::new();
         match &self.mode {
             AppMode::Grid(current) if current.intent == intent => {
+                let was_pending = self.pending_overlay.take().is_some();
                 self.mode = AppMode::Idle;
-                effects.push(EngineEffect::HideOverlay);
+                if !was_pending {
+                    effects.push(EngineEffect::HideOverlay);
+                }
                 return effects;
             }
             AppMode::Grid(current) => {
@@ -224,7 +239,9 @@ impl InputEngine {
                     display: current.display,
                 };
                 self.mode = AppMode::Grid(updated);
-                effects.push(EngineEffect::UpdateOverlay { session: updated });
+                if self.pending_overlay.is_none() {
+                    effects.push(EngineEffect::UpdateOverlay { session: updated });
+                }
                 return effects;
             }
             AppMode::Hover(hover) => {
@@ -245,10 +262,18 @@ impl InputEngine {
             display: active_display,
         };
         self.mode = AppMode::Grid(session);
-        effects.push(EngineEffect::ShowOverlay {
-            session,
-            animate_fade: config.fade_in_enabled,
-        });
+        if config.overlay_delay_ms > 0 {
+            self.pending_overlay = Some(PendingOverlayShow {
+                remaining_secs: config.overlay_delay_ms as f32 / 1000.0,
+                animate_fade: config.fade_in_enabled,
+            });
+        } else {
+            self.pending_overlay = None;
+            effects.push(EngineEffect::ShowOverlay {
+                session,
+                animate_fade: config.fade_in_enabled,
+            });
+        }
         effects
     }
 
@@ -267,7 +292,10 @@ impl InputEngine {
                 effects.push(EngineEffect::HoverStateChanged { active: false });
             }
             AppMode::Grid(_) => {
-                effects.push(EngineEffect::HideOverlay);
+                let was_pending = self.pending_overlay.take().is_some();
+                if !was_pending {
+                    effects.push(EngineEffect::HideOverlay);
+                }
                 self.mode = AppMode::Hover(HoverSession {
                     held: BTreeSet::new(),
                     speed_px_per_sec: config.hover_speed_px_per_sec,
@@ -309,10 +337,15 @@ impl InputEngine {
     pub fn cancel(&mut self) -> Vec<EngineEffect> {
         let mut effects = Vec::new();
         match &self.mode {
-            AppMode::Idle => {}
+            AppMode::Idle => {
+                self.pending_overlay = None;
+            }
             AppMode::Grid(_) => {
+                let was_pending = self.pending_overlay.take().is_some();
                 self.mode = AppMode::Idle;
-                effects.push(EngineEffect::HideOverlay);
+                if !was_pending {
+                    effects.push(EngineEffect::HideOverlay);
+                }
             }
             AppMode::Hover(hover) => {
                 if hover.left_button_held {
@@ -326,6 +359,27 @@ impl InputEngine {
             }
         }
         effects
+    }
+
+    /// Advances the Grid overlay pop-up delay timer by `dt_secs`, returning `ShowOverlay`
+    /// with the latest `GridSession` stage once the delay elapses.
+    pub fn tick_overlay_delay(&mut self, dt_secs: f32) -> Option<EngineEffect> {
+        let pending = self.pending_overlay.as_mut()?;
+        if dt_secs <= 0.0 || !dt_secs.is_finite() {
+            return None;
+        }
+        pending.remaining_secs -= dt_secs;
+        if pending.remaining_secs <= 0.0 {
+            let animate_fade = pending.animate_fade;
+            self.pending_overlay = None;
+            if let AppMode::Grid(session) = self.mode {
+                return Some(EngineEffect::ShowOverlay {
+                    session,
+                    animate_fade,
+                });
+            }
+        }
+        None
     }
 
     /// Processes a non-modifier key down/up event.
@@ -379,10 +433,12 @@ impl InputEngine {
             if prev != session.stage {
                 session.stage = prev;
                 self.mode = AppMode::Grid(session);
-                return (
-                    KeyDisposition::Consume,
-                    vec![EngineEffect::UpdateOverlay { session }],
-                );
+                let effects = if self.pending_overlay.is_none() {
+                    vec![EngineEffect::UpdateOverlay { session }]
+                } else {
+                    Vec::new()
+                };
+                return (KeyDisposition::Consume, effects);
             }
             return (KeyDisposition::Consume, Vec::new());
         }
@@ -392,20 +448,24 @@ impl InputEngine {
                 if let Some(col) = key.as_column_index() {
                     session.stage = GridStage::AwaitingRow { col };
                     self.mode = AppMode::Grid(session);
-                    return (
-                        KeyDisposition::Consume,
-                        vec![EngineEffect::UpdateOverlay { session }],
-                    );
+                    let effects = if self.pending_overlay.is_none() {
+                        vec![EngineEffect::UpdateOverlay { session }]
+                    } else {
+                        Vec::new()
+                    };
+                    return (KeyDisposition::Consume, effects);
                 }
             }
             GridStage::AwaitingRow { col } => {
                 if let Some(row) = key.as_row_index() {
                     session.stage = GridStage::AwaitingSubCell { col, row };
                     self.mode = AppMode::Grid(session);
-                    return (
-                        KeyDisposition::Consume,
-                        vec![EngineEffect::UpdateOverlay { session }],
-                    );
+                    let effects = if self.pending_overlay.is_none() {
+                        vec![EngineEffect::UpdateOverlay { session }]
+                    } else {
+                        Vec::new()
+                    };
+                    return (KeyDisposition::Consume, effects);
                 }
             }
             GridStage::AwaitingSubCell { col, row } => {
@@ -414,30 +474,30 @@ impl InputEngine {
                 {
                     match session.intent {
                         GridIntent::QuickLeft => {
+                            let was_pending = self.pending_overlay.take().is_some();
                             self.mode = AppMode::Idle;
-                            return (
-                                KeyDisposition::Consume,
-                                vec![
-                                    EngineEffect::HideOverlay,
-                                    EngineEffect::PerformAction {
-                                        action: MouseAction::LeftClick,
-                                        point: Some(point),
-                                    },
-                                ],
-                            );
+                            let mut effects = Vec::new();
+                            if !was_pending {
+                                effects.push(EngineEffect::HideOverlay);
+                            }
+                            effects.push(EngineEffect::PerformAction {
+                                action: MouseAction::LeftClick,
+                                point: Some(point),
+                            });
+                            return (KeyDisposition::Consume, effects);
                         }
                         GridIntent::QuickRight => {
+                            let was_pending = self.pending_overlay.take().is_some();
                             self.mode = AppMode::Idle;
-                            return (
-                                KeyDisposition::Consume,
-                                vec![
-                                    EngineEffect::HideOverlay,
-                                    EngineEffect::PerformAction {
-                                        action: MouseAction::RightClick,
-                                        point: Some(point),
-                                    },
-                                ],
-                            );
+                            let mut effects = Vec::new();
+                            if !was_pending {
+                                effects.push(EngineEffect::HideOverlay);
+                            }
+                            effects.push(EngineEffect::PerformAction {
+                                action: MouseAction::RightClick,
+                                point: Some(point),
+                            });
+                            return (KeyDisposition::Consume, effects);
                         }
                         GridIntent::Standard => {
                             session.stage = GridStage::AwaitingAction {
@@ -447,13 +507,11 @@ impl InputEngine {
                                 sub_row,
                             };
                             self.mode = AppMode::Grid(session);
-                            return (
-                                KeyDisposition::Consume,
-                                vec![
-                                    EngineEffect::MovePointer { point },
-                                    EngineEffect::UpdateOverlay { session },
-                                ],
-                            );
+                            let mut effects = vec![EngineEffect::MovePointer { point }];
+                            if self.pending_overlay.is_none() {
+                                effects.push(EngineEffect::UpdateOverlay { session });
+                            }
+                            return (KeyDisposition::Consume, effects);
                         }
                     }
                 }
@@ -466,14 +524,14 @@ impl InputEngine {
             } => {
                 if let Some(action) = key.as_standard_action() {
                     let point = subcell_center(session.display, col, row, sub_col, sub_row);
+                    let was_pending = self.pending_overlay.take().is_some();
                     self.mode = AppMode::Idle;
-                    return (
-                        KeyDisposition::Consume,
-                        vec![
-                            EngineEffect::HideOverlay,
-                            EngineEffect::PerformAction { action, point },
-                        ],
-                    );
+                    let mut effects = Vec::new();
+                    if !was_pending {
+                        effects.push(EngineEffect::HideOverlay);
+                    }
+                    effects.push(EngineEffect::PerformAction { action, point });
+                    return (KeyDisposition::Consume, effects);
                 }
             }
         }
@@ -1210,6 +1268,58 @@ mod tests {
         assert_eq!(disp, KeyDisposition::PassThrough);
         let eff = engine.on_modifier_event(ModifierKey::LeftCommand, false, 200, display(), &cfg);
         assert!(eff.is_empty());
+        assert_eq!(engine.mode(), &AppMode::Idle);
+    }
+
+    #[test]
+    fn overlay_popup_delay_waits_preserves_progress_and_cancels_cleanly() {
+        let mut engine = InputEngine::new();
+        let cfg = Config {
+            overlay_delay_ms: 400,
+            fade_in_enabled: true,
+            ..Config::default()
+        };
+
+        // Trigger Grid mode: enters Grid immediately, but delays visual ShowOverlay by 400 ms.
+        let eff = engine.toggle_grid(GridIntent::Standard, display(), &cfg);
+        assert!(eff.is_empty());
+        assert!(engine.has_pending_overlay());
+        assert!(matches!(engine.mode(), AppMode::Grid(_)));
+
+        // Typing a column key during the delay advances stage without emitting UpdateOverlay.
+        let (disp, e_col) = engine.on_key_event(LogicalKey::G, true, &cfg);
+        assert_eq!(disp, KeyDisposition::Consume);
+        assert!(e_col.is_empty());
+
+        // Partial tick (200 ms) does not show yet.
+        assert_eq!(engine.tick_overlay_delay(0.20), None);
+        assert!(engine.has_pending_overlay());
+
+        // Remaining tick (250 ms) fires ShowOverlay with the already-selected column G.
+        let shown = engine.tick_overlay_delay(0.25);
+        assert!(!engine.has_pending_overlay());
+        assert!(matches!(
+            shown,
+            Some(EngineEffect::ShowOverlay {
+                session: GridSession {
+                    stage: GridStage::AwaitingRow { col: 4 },
+                    ..
+                },
+                animate_fade: true
+            })
+        ));
+
+        // Esc hides the now-visible overlay.
+        let (_, e_esc) = engine.on_key_event(LogicalKey::Escape, true, &cfg);
+        assert_eq!(e_esc, vec![EngineEffect::HideOverlay]);
+
+        // Cancelling during the delay suppresses ShowOverlay completely.
+        let eff2 = engine.toggle_grid(GridIntent::Standard, display(), &cfg);
+        assert!(eff2.is_empty());
+        assert_eq!(engine.tick_overlay_delay(0.10), None);
+        let (_, e_cancel) = engine.on_key_event(LogicalKey::Escape, true, &cfg);
+        assert!(e_cancel.is_empty());
+        assert_eq!(engine.tick_overlay_delay(0.50), None);
         assert_eq!(engine.mode(), &AppMode::Idle);
     }
 }

@@ -1,14 +1,16 @@
 use std::path::PathBuf;
 
 use k2m::core::config::{ClickMode, Config};
-use k2m::core::grid::{DEFAULT_PALETTE, MAX_OPACITY, MIN_OPACITY};
+use k2m::core::grid::{DEFAULT_PALETTE, MAX_OPACITY, MIN_OPACITY, Rect};
 use k2m::core::keys::OsKind;
 use k2m::core::logging::AppLogger;
 use k2m::core::state::GridStage;
 use k2m::platform::{LaunchOptions, current_os_description, run_app};
 use k2m::render::canvas::RgbaBuffer;
 use k2m::render::egui_software::{EguiSoftwareRenderer, render_egui_frame};
-use k2m::render::overlay::{OverlayRenderParams, render_overlay};
+use k2m::render::overlay::{
+    OverlayRenderParams, hover_badge_rect, render_hover_badge, render_overlay,
+};
 use k2m::ui::settings::{SETTINGS_HEIGHT_PTS, SETTINGS_WIDTH_PTS, SettingsState, SettingsTab};
 use k2m::ui::theme;
 
@@ -161,6 +163,31 @@ fn render_verification_screenshots(out_dir: &std::path::Path) -> std::io::Result
         });
         let comp = ov.composite_over(&backdrop);
         comp.save_png(&out_dir.join(name))?;
+    }
+
+    // Composite the "Hover Mode" top-center indicator box over the desktop backdrop.
+    {
+        let badge = render_hover_badge(1.0);
+        let visible = Rect::new(0.0, 28.0, f64::from(w), f64::from(h - 28));
+        let rect = hover_badge_rect(visible);
+        let mut layer = RgbaBuffer::new_transparent(w, h);
+        let ox = rect.x.round() as i32;
+        let oy = rect.y.round() as i32;
+        for by in 0..badge.height {
+            for bx in 0..badge.width {
+                let idx = ((by * badge.width + bx) * 4) as usize;
+                let px = [
+                    badge.data[idx],
+                    badge.data[idx + 1],
+                    badge.data[idx + 2],
+                    badge.data[idx + 3],
+                ];
+                layer.blend_premul(ox + bx as i32, oy + by as i32, px);
+            }
+        }
+        layer
+            .composite_over(&backdrop)
+            .save_png(&out_dir.join("overlay-hover-badge.png"))?;
     }
 
     // Render all Settings tabs (including both Standard and Quick modes on Actions tab).

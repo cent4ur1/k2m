@@ -76,7 +76,7 @@ pub trait PlatformBackend {
     fn set_mouse_button(&self, button: MouseButton, pressed: bool);
     fn scroll(&self, dx: i32, dy: i32, smooth: bool);
     fn perform_mouse_action(&self, action: MouseAction, point: Option<Point>);
-    fn set_hover_indicator(&mut self, active: bool);
+    fn set_hover_indicator(&mut self, active: bool, show_badge: bool);
 }
 
 /// Startup flags passed from CLI parsing into the platform runtime.
