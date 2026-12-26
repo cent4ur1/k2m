@@ -408,6 +408,12 @@ impl RuntimeController {
         self.logger.log(LogEvent::SettingsHidden);
     }
 
+    fn quit_app(&mut self) {
+        let eff = self.engine.cancel();
+        self.apply_effects(eff);
+        windows::terminate_app(self.mtm);
+    }
+
     fn handle_settings_event(&mut self, event: SettingsViewEvent) {
         match event {
             SettingsViewEvent::PointerMoved { x, y } => {
@@ -439,6 +445,10 @@ impl RuntimeController {
                 });
             }
             SettingsViewEvent::KeyDown { key, text, command } => {
+                if command && key == LogicalKey::Q {
+                    self.quit_app();
+                    return;
+                }
                 if self.settings_state.is_capturing() {
                     let actions = self
                         .settings_state
@@ -475,6 +485,10 @@ impl RuntimeController {
             }
             SettingsViewEvent::WindowCloseRequested => {
                 self.hide_settings();
+                return;
+            }
+            SettingsViewEvent::QuitRequested => {
+                self.quit_app();
                 return;
             }
             SettingsViewEvent::DragRequested => {
@@ -635,6 +649,7 @@ pub fn run(config: Config, logger: AppLogger, options: LaunchOptions) -> Result<
     let mtm = MainThreadMarker::new().ok_or("macOS UI must run on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    windows::install_main_menu(mtm);
 
     logger.log(LogEvent::AppStarted {
         version: env!("CARGO_PKG_VERSION"),

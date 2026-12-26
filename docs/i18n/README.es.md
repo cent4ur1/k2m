@@ -28,14 +28,14 @@
 - **Modo estándar (Standard, por defecto):** tras elegir Columna → Fila → Subcelda, pulsa:
   - `G` — Clic izquierdo
   - `H` — Clic derecho
+  - `B` — Clic central
   - `D` — Doble clic
   - `T` — Triple clic
-  - `M` — Clic central
-  - `B` — Atrás (botón 4 del ratón)
+  - `V` — Atrás (botón 4 del ratón)
   - `F` — Adelante (botón 5 del ratón)
   - `Space` — Mover sin hacer clic
 - **Modo rápido (Quick):** elige una familia de modificadores (`Command`/`Win`/`Super`, `Option`/`Alt` o `Control`; no se permiten pares mixtos).
-  - Pulsa la tecla **izquierda** para abrir en modo **clic izquierdo**; pulsa la tecla **derecha** para abrir en modo **clic derecho**.
+  - Pulsa la tecla **izquierda** para abrir en modo **clic izquierdo**; pulsa la tecla **derecha** para abrir en modo **clic derecho**; opcionalmente pulsa **`B`** antes de la tecla de columna para **clic central**.
   - Hace clic de inmediato al pulsar la 3.ª tecla (subcuadrícula) (por ejemplo, pulsa Command izquierdo y luego `G`, `G`, `Q` para hacer clic izquierdo al instante).
 - Pulsa `Backspace` para retroceder un paso en la selección, o `Esc` para cerrar la superposición.
 
@@ -43,13 +43,13 @@
 - Modo independiente de movimiento continuo del puntero con su propio atajo de toque único (por defecto: **Option izquierdo** / **Alt izquierdo**). Tócalo para entrar; vuelve a tocarlo o pulsa `Esc` para salir.
 - El puntero se mueve con suavidad mientras mantienes pulsada una tecla de dirección (con controles deslizantes de **Pointer speed** y **Mouse acceleration**) y se detiene al instante al soltarla.
 - Mantén pulsada **Space** + cualquier tecla de dirección en modo Hover para desplazarte como con la rueda del ratón (arriba desplaza hacia arriba, abajo hacia abajo, izquierda/derecha en horizontal), con la opción **Smooth scroll** (desplazamiento suave estilo panel táctil o pasos instantáneos de rueda) y el control **Scroll speed**.
-- `G` hace clic izquierdo (mantén `G` mientras te mueves para arrastrar) y `H` hace clic derecho sin salir del modo Hover.
+- `G` hace clic izquierdo (mantén `G` mientras te mueves para arrastrar), `H` hace clic derecho y `B` hace clic central sin salir del modo Hover.
 - Opción de **indicador de Hover Mode** que muestra un pequeño recuadro gris `"Hover Mode"` en la parte superior central de la pantalla activa (debajo de la barra de menú / muesca) mientras el modo Hover está activo.
 - Tanto **WASD** como las **teclas de flecha** funcionan por defecto (mostradas una junto a la otra en dos columnas en Ajustes) y cada dirección se puede personalizar con prevención automática de conflictos.
 
 ### 4. Ajustes, bandeja del sistema y privacidad
-- Ventana de Ajustes con esquinas cuadradas y 5 pestañas: **General**, **Appearance**, **Actions**, **Permissions** y **About**.
-- Al cerrar Ajustes, K2M se oculta en la barra de menú / bandeja del sistema (`Open settings`, `Quit`) mientras los atajos siguen activos.
+- Ventana de Ajustes con esquinas cuadradas y 5 pestañas: **Introduction**, **General** (incluye Permisos), **Appearance**, **Actions** y **About**.
+- Al cerrar Ajustes (o pulsar `Cmd+W` en macOS), K2M se oculta en la barra de menú / bandeja del sistema (`Open settings`, `Quit`) mientras los atajos siguen activos; pulsar `Cmd+Q` desde la ventana cierra K2M por completo.
 - **Registro local centrado en la privacidad:** registros rotativos limitados a <= 1 MB en total, sin guardar nunca las teclas pulsadas ni datos personales y sin envíos automáticos. Incluye los botones **Report a bug** (formulario de GitHub prellenado) y **Show log file**.
 
 ---

@@ -253,6 +253,9 @@ impl Config {
                 LogicalKey::H => errors.push(format!(
                     "{slot_name} cannot use H (reserved for Right-click in Hover mode)."
                 )),
+                LogicalKey::B => errors.push(format!(
+                    "{slot_name} cannot use B (reserved for Middle-click in Hover mode)."
+                )),
                 LogicalKey::Escape => errors.push(format!(
                     "{slot_name} cannot use Esc (reserved for exiting Hover mode)."
                 )),
@@ -472,6 +475,15 @@ mod tests {
                 HoverKeyColumn::Primary,
                 HoverDirection::Up,
                 LogicalKey::H,
+                OsKind::MacOs
+            )
+            .is_err()
+        );
+        assert!(
+            cfg.try_set_hover_binding(
+                HoverKeyColumn::Primary,
+                HoverDirection::Up,
+                LogicalKey::B,
                 OsKind::MacOs
             )
             .is_err()

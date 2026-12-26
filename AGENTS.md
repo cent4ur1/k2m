@@ -92,15 +92,16 @@ k2m/
 - **Standard mode**: After the 3 selection keys, pointer moves to the chosen sub-cell and waits for an action key:
   - `G`: left-click
   - `H`: right-click
+  - `B`: middle-click
   - `D`: double-click
   - `T`: triple-click
-  - `M`: middle-click
-  - `B`: back (mouse button 4)
+  - `V`: back (mouse button 4)
   - `F`: forward (mouse button 5)
   - `Space`: move without clicking
 - **Quick mode**: User chooses one modifier family (`Command`, `Option`, or `Control`; mixed pairs disallowed).
   - Left modifier solo-tap -> opens overlay in left-click mode.
   - Right modifier solo-tap -> opens overlay in right-click mode.
+  - Pressing `B` before the column key switches Quick mode to middle-click.
   - Click happens immediately upon pressing the 3rd (sub-grid) key.
   - Quick mode is explained only in Settings, never on the overlay.
 - **Navigation**: `Backspace` steps back one selection; `Esc` closes the overlay.
@@ -109,15 +110,15 @@ k2m/
 - Separate mode with its own solo-tap hotkey (default: **Left Option** / Left Alt). Tap to enter; tap again or press `Esc` to leave.
 - Holding a direction key moves the pointer smoothly (with configurable **Pointer speed** and **Mouse acceleration** sliders); releasing stops movement and resets acceleration immediately.
 - Holding `Space` + a movement key acts as the scroll wheel (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth pixels vs. instant wheel steps) and a **Scroll speed** slider.
-- `G` presses/releases the left mouse button (tap to left-click, hold `G` while moving to drag-click); `H` performs a right-click (remaining in Hover mode).
+- `G` presses/releases the left mouse button (tap to left-click, hold `G` while moving to drag-click); `H` performs a right-click; `B` performs a middle-click (remaining in Hover mode).
 - Optional **Hover Mode indicator box** toggle (`hover_show_indicator`, default on): shows a small, click-through, non-activating grey `"Hover Mode"` box at the top center of the active display's usable area (below the macOS menu bar / camera notch) while Hover mode is active, following the cursor across monitors.
 - Default movement keys: **both** `WASD` and Arrow keys, presented side-by-side in two columns in Settings, with full user customization for Up, Down, Left, and Right.
-- Conflict prevention: No overlap allowed between Grid and Hover hotkeys (including either side of a Quick modifier pair), or between Hover movement keys, `G`/`H`, `Esc`, and duplicate directions.
+- Conflict prevention: No overlap allowed between Grid and Hover hotkeys (including either side of a Quick modifier pair), or between Hover movement keys, `G`/`H`/`B`/`Space`, `Esc`, and duplicate directions.
 
 ### 4. Settings, Tray & Window Manager Behavior
-- Square-cornered Settings window with 5 sections: **General**, **Appearance**, **Actions**, **Permissions**, **About**.
-- Guides the user through OS-specific permissions (macOS Accessibility / Input Monitoring, Windows UIPI notes, Linux X11 / Wayland capabilities and permissions).
-- Closing Settings hides the window to the menu bar / system tray ("Open settings" and "Quit"); hotkeys continue working.
+- Square-cornered Settings window with 5 sections: **Introduction**, **General** (including OS Permissions), **Appearance**, **Actions**, **About**.
+- Guides the user through OS-specific permissions (macOS Accessibility / Input Monitoring, Windows UIPI notes, Linux X11 / Wayland capabilities and permissions) inside **General**.
+- Closing Settings (or `Cmd+W` on macOS) hides the window to the menu bar / system tray ("Open settings" and "Quit"); hotkeys continue working. Pressing `Cmd+Q` from the Settings window on macOS fully quits the application.
 - **Tiling WM / AeroSpace safety (macOS)**:
   - Settings is a genuine `NSWindow` (`Titled | Closable | Miniaturizable | Resizable | FullSizeContentView`, `AXStandardWindow`) opened under `NSApplicationActivationPolicyRegular`, so AeroSpace keeps Settings pinned to its workspace and hides/tiles it properly when switching workspaces.
   - Closing Settings calls `orderOut` and switches back to `NSApplicationActivationPolicyAccessory` (menu bar only; hotkeys keep working).

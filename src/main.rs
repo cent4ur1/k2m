@@ -214,6 +214,11 @@ fn render_verification_screenshots(out_dir: &std::path::Path) -> std::io::Result
     let mut cfg = Config::default();
     let tab_cases = [
         (
+            "settings-introduction.png",
+            SettingsTab::Introduction,
+            ClickMode::Standard,
+        ),
+        (
             "settings-general.png",
             SettingsTab::General,
             ClickMode::Standard,
@@ -232,11 +237,6 @@ fn render_verification_screenshots(out_dir: &std::path::Path) -> std::io::Result
             "settings-actions-quick.png",
             SettingsTab::Actions,
             ClickMode::Quick,
-        ),
-        (
-            "settings-permissions.png",
-            SettingsTab::Permissions,
-            ClickMode::Standard,
         ),
         (
             "settings-about.png",

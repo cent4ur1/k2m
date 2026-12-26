@@ -28,14 +28,14 @@
 - **Mode standard (Standard, par défaut) :** après avoir sélectionné Colonne → Ligne → Sous-cellule, appuyez sur :
   - `G` — Clic gauche
   - `H` — Clic droit
+  - `B` — Clic milieu
   - `D` — Double-clic
   - `T` — Triple-clic
-  - `M` — Clic milieu
-  - `B` — Précédent (bouton 4 de la souris)
+  - `V` — Précédent (bouton 4 de la souris)
   - `F` — Suivant (bouton 5 de la souris)
   - `Space` — Déplacer sans cliquer
 - **Mode rapide (Quick) :** choisissez une famille de modificateurs (`Command`/`Win`/`Super`, `Option`/`Alt` ou `Control` ; les paires mixtes sont interdites).
-  - Appuyez sur la touche **gauche** pour ouvrir en mode **clic gauche** ; appuyez sur la touche **droite** pour ouvrir en mode **clic droit**.
+  - Appuyez sur la touche **gauche** pour ouvrir en mode **clic gauche** ; appuyez sur la touche **droite** pour ouvrir en mode **clic droit** ; appuyez sur **`B`** avant la touche de colonne pour un **clic milieu**.
   - Le clic s'effectue immédiatement dès l'appui sur la 3e touche (sous-grille) (par ex., appuyez sur Command gauche puis `G`, `G`, `Q` pour cliquer à gauche immédiatement).
 - Appuyez sur `Backspace` pour revenir d'une étape en arrière, ou sur `Esc` pour fermer la superposition.
 
@@ -43,13 +43,13 @@
 - Mode continu distinct avec son propre raccourci de pression seule (par défaut : **Option gauche** / **Alt gauche**). Appuyez pour entrer ; appuyez à nouveau ou sur `Esc` pour quitter.
 - Le pointeur se déplace avec fluidité tant qu'une touche directionnelle est maintenue (avec curseurs **Pointer speed** et **Mouse acceleration**) et s'arrête immédiatement au relâchement.
 - Maintenez **Space** + une touche directionnelle Hover pour faire défiler comme avec une molette (Haut défile vers le haut, Bas vers le bas, Gauche/Droite à l'horizontale), avec l'option **Smooth scroll** (défilement fluide type pavé tactile ou crans instantanés) et le curseur **Scroll speed**.
-- `G` effectue un clic gauche (maintenez `G` en vous déplaçant pour glisser-déposer) et `H` effectue un clic droit tout en restant en mode Hover.
+- `G` effectue un clic gauche (maintenez `G` en vous déplaçant pour glisser-déposer), `H` un clic droit et `B` un clic milieu tout en restant en mode Hover.
 - Option d'**indicateur Hover Mode** affichant un petit encadré gris `"Hover Mode"` en haut au centre de l'écran actif (sous la barre de menus / l'encoche) lorsque le mode Hover est actif.
 - **WASD** et les **touches fléchées** fonctionnent tous deux par défaut (affichés côte à côte en deux colonnes dans les paramètres), et chaque direction est personnalisable avec prévention automatique des conflits.
 
 ### 4. Paramètres, barre système et confidentialité
-- Fenêtre de paramètres à coins carrés avec 5 onglets : **General**, **Appearance**, **Actions**, **Permissions** et **About**.
-- Fermer les paramètres masque K2M dans la barre de menus / zone de notification (`Open settings`, `Quit`) tout en gardant les raccourcis actifs.
+- Fenêtre de paramètres à coins carrés avec 5 onglets : **Introduction**, **General** (incluant Permissions), **Appearance**, **Actions** et **About**.
+- Fermer les paramètres (ou `Cmd+W` sur macOS) masque K2M dans la barre de menus / zone de notification (`Open settings`, `Quit`) tout en gardant les raccourcis actifs ; `Cmd+Q` depuis la fenêtre quitte complètement K2M.
 - **Journalisation locale respectueuse de la vie privée :** journaux rotatifs limités à <= 1 Mo au total, n'enregistrant jamais les touches saisies ni aucune donnée personnelle, sans aucun envoi automatique. Inclut les boutons **Report a bug** (formulaire GitHub prérempli) et **Show log file**.
 
 ---

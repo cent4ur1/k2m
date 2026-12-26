@@ -28,14 +28,14 @@
 - **Modo padrão (Standard):** após selecionar Coluna → Linha → Subcélula, pressione:
   - `G` — Clique esquerdo
   - `H` — Clique direito
+  - `B` — Clique do meio
   - `D` — Clique duplo
   - `T` — Clique triplo
-  - `M` — Clique do meio
-  - `B` — Voltar (botão 4 do mouse)
+  - `V` — Voltar (botão 4 do mouse)
   - `F` — Avançar (botão 5 do mouse)
   - `Space` — Mover sem clicar
 - **Modo rápido (Quick):** escolha uma família de modificadores (`Command`/`Win`/`Super`, `Option`/`Alt` ou `Control`; pares mistos não são permitidos).
-  - Toque na tecla **esquerda** para abrir no modo **clique esquerdo**; toque na tecla **direita** para abrir no modo **clique direito**.
+  - Toque na tecla **esquerda** para abrir no modo **clique esquerdo**; toque na tecla **direita** para abrir no modo **clique direito**; opcionalmente pressione **`B`** antes da tecla de coluna para **clique do meio**.
   - Clica imediatamente ao pressionar a 3.ª tecla (subgrade) (por exemplo, toque em Command esquerdo e depois `G`, `G`, `Q` para clicar com o botão esquerdo imediatamente).
 - Pressione `Backspace` para voltar uma etapa da seleção, ou `Esc` para fechar a sobreposição.
 
@@ -43,13 +43,13 @@
 - Modo contínuo separado com seu próprio atalho de toque único (padrão: **Option esquerdo** / **Alt esquerdo**). Toque para entrar; toque novamente ou pressione `Esc` para sair.
 - O ponteiro se move suavemente enquanto uma tecla de direção é mantida pressionada (com controles deslizantes **Pointer speed** e **Mouse acceleration**) e para imediatamente ao soltar.
 - Mantenha **Space** + qualquer tecla de direção do Hover para rolar (Cima rola para cima, Baixo para baixo, Esquerda/Direita rola horizontalmente), com a opção **Smooth scroll** (rolagem suave estilo touchpad ou passos instantâneos da roda) e o controle **Scroll speed**.
-- `G` faz clique esquerdo (segure `G` enquanto se move para arrastar) e `H` faz clique direito mantendo-se no modo Hover.
+- `G` faz clique esquerdo (segure `G` enquanto se move para arrastar), `H` faz clique direito e `B` faz clique do meio mantendo-se no modo Hover.
 - Alternador opcional do **indicador de Hover Mode** que exibe uma pequena caixa cinza `"Hover Mode"` no topo central da tela ativa (abaixo da barra de menus / entalhe) enquanto o modo Hover está ativo.
 - Tanto **WASD** quanto as **teclas de seta** funcionam por padrão (mostradas lado a lado em duas colunas nas Configurações), e cada direção pode ser personalizada com prevenção automática de conflitos.
 
 ### 4. Configurações, bandeja do sistema e privacidade
-- Janela de Configurações com cantos quadrados e 5 abas: **General**, **Appearance**, **Actions**, **Permissions** e **About**.
-- Fechar as Configurações oculta o K2M na barra de menus / bandeja do sistema (`Open settings`, `Quit`) enquanto os atalhos continuam funcionando.
+- Janela de Configurações com cantos quadrados e 5 abas: **Introduction**, **General** (incluindo Permissões), **Appearance**, **Actions** e **About**.
+- Fechar as Configurações (ou `Cmd+W` no macOS) oculta o K2M na barra de menus / bandeja do sistema (`Open settings`, `Quit`) enquanto os atalhos continuam funcionando; pressionar `Cmd+Q` na janela encerra o K2M por completo.
 - **Registro local com foco em privacidade:** arquivos de log rotativos limitados a <= 1 MB no total, sem jamais gravar teclas digitadas ou dados pessoais, e sem envios automáticos. Inclui os botões **Report a bug** (formulário do GitHub pré-preenchido) e **Show log file**.
 
 ---

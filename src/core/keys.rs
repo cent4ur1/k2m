@@ -320,21 +320,22 @@ impl LogicalKey {
         match self {
             Self::G => Some(MouseAction::LeftClick),
             Self::H => Some(MouseAction::RightClick),
+            Self::B => Some(MouseAction::MiddleClick),
             Self::D => Some(MouseAction::DoubleClick),
             Self::T => Some(MouseAction::TripleClick),
-            Self::M => Some(MouseAction::MiddleClick),
-            Self::B => Some(MouseAction::Back),
+            Self::V => Some(MouseAction::Back),
             Self::F => Some(MouseAction::Forward),
             Self::Space => Some(MouseAction::MoveOnly),
             _ => None,
         }
     }
 
-    /// Action key mapping in Hover mode (`G` left-click, `H` right-click).
+    /// Action key mapping in Hover mode (`G` left-click, `H` right-click, `B` middle-click).
     pub const fn as_hover_action(self) -> Option<MouseAction> {
         match self {
             Self::G => Some(MouseAction::LeftClick),
             Self::H => Some(MouseAction::RightClick),
+            Self::B => Some(MouseAction::MiddleClick),
             _ => None,
         }
     }
@@ -475,10 +476,10 @@ mod tests {
             Some(MouseAction::TripleClick)
         );
         assert_eq!(
-            LogicalKey::M.as_standard_action(),
+            LogicalKey::B.as_standard_action(),
             Some(MouseAction::MiddleClick)
         );
-        assert_eq!(LogicalKey::B.as_standard_action(), Some(MouseAction::Back));
+        assert_eq!(LogicalKey::V.as_standard_action(), Some(MouseAction::Back));
         assert_eq!(
             LogicalKey::F.as_standard_action(),
             Some(MouseAction::Forward)
@@ -488,6 +489,10 @@ mod tests {
             Some(MouseAction::MoveOnly)
         );
         assert_eq!(LogicalKey::Q.as_standard_action(), None);
+        assert_eq!(
+            LogicalKey::B.as_hover_action(),
+            Some(MouseAction::MiddleClick)
+        );
     }
 
     #[test]

@@ -28,14 +28,14 @@
 - **Standardmodus (Standard, voreingestellt):** Nach der Auswahl Spalte → Zeile → Unterzelle drücken Sie:
   - `G` — Linksklick
   - `H` — Rechtsklick
+  - `B` — Mittelklick
   - `D` — Doppelklick
   - `T` — Dreifachklick
-  - `M` — Mittelklick
-  - `B` — Zurück (Maustaste 4)
+  - `V` — Zurück (Maustaste 4)
   - `F` — Vorwärts (Maustaste 5)
   - `Space` — Nur bewegen ohne Klick
 - **Schnellmodus (Quick):** Wählen Sie eine Modifier-Familie (`Command`/`Win`/`Super`, `Option`/`Alt` oder `Control`; gemischte Paare sind nicht erlaubt).
-  - Ein kurzes Tippen auf die **linke** Taste öffnet das Overlay im **Linksklick-Modus**; ein Tippen auf die **rechte** Taste im **Rechtsklick-Modus**.
+  - Ein kurzes Tippen auf die **linke** Taste öffnet das Overlay im **Linksklick-Modus**; ein Tippen auf die **rechte** Taste im **Rechtsklick-Modus**; **`B`** vor der Spaltentaste schaltet auf **Mittelklick** um.
   - Der Klick erfolgt sofort beim Drücken der 3. (Unterraster-)Taste (z. B. linke Command-Taste antippen, dann `G`, `G`, `Q` für einen sofortigen Linksklick).
 - `Backspace` geht einen Auswahlschritt zurück; `Esc` schließt das Overlay.
 
@@ -43,13 +43,13 @@
 - Eigener Modus für kontinuierliche Zeigerbewegung mit eigenem Solo-Tap-Hotkey (Standard: **linke Option** / **linke Alt-Taste**). Zum Aktivieren antippen; zum Beenden erneut antippen oder `Esc` drücken.
 - Der Mauszeiger bewegt sich flüssig, solange eine Richtungstaste gedrückt bleibt (mit Reglern für **Pointer speed** und **Mouse acceleration**), und stoppt beim Loslassen sofort.
 - Halten Sie **Space** + eine Hover-Richtungstaste zum Scrollen (Hoch scrollt nach oben, Runter nach unten, Links/Rechts horizontal), mit der Option **Smooth scroll** (weiches Touchpad-Scrollen vs. direkte Mausrad-Schritte) und dem Regler **Scroll speed**.
-- `G` führt einen Linksklick aus (`G` während der Bewegung gedrückt halten zum Ziehen/Drag-and-Drop) und `H` führt einen Rechtsklick aus, ohne den Hover-Modus zu verlassen.
+- `G` führt einen Linksklick aus (`G` während der Bewegung gedrückt halten zum Ziehen/Drag-and-Drop), `H` einen Rechtsklick und `B` einen Mittelklick, ohne den Hover-Modus zu verlassen.
 - Optionaler Schalter für einen **Hover-Mode-Hinweis**, der ein kleines graues `"Hover Mode"`-Feld oben mittig auf dem aktiven Bildschirm (unterhalb von Menüleiste / Notch) anzeigt, solange der Hover-Modus aktiv ist.
 - Sowohl **WASD** als auch die **Pfeiltasten** sind standardmäßig aktiv (in den Einstellungen nebeneinander in zwei Spalten dargestellt); jede Richtung lässt sich mit automatischer Konfliktprüfung frei belegen.
 
 ### 4. Einstellungen, Systemleiste & Datenschutz
-- Eckiges Einstellungsfenster mit 5 Reitern: **General**, **Appearance**, **Actions**, **Permissions** und **About**.
-- Beim Schließen der Einstellungen blendet sich K2M in die Menüleiste / den System-Tray aus (`Open settings`, `Quit`), während die Hotkeys weiter funktionieren.
+- Eckiges Einstellungsfenster mit 5 Reitern: **Introduction**, **General** (inkl. Berechtigungen), **Appearance**, **Actions** und **About**.
+- Beim Schließen der Einstellungen (oder `Cmd+W` unter macOS) blendet sich K2M in die Menüleiste / den System-Tray aus (`Open settings`, `Quit`), während die Hotkeys weiter funktionieren; `Cmd+Q` im Fenster beendet K2M vollständig.
 - **Lokale, datenschutzfreundliche Protokollierung:** Rotierende Logdateien mit maximal <= 1 MB Gesamtgröße, die niemals getippte Tasten oder persönliche Daten aufzeichnen und nichts automatisch hochladen. Enthält die Schaltflächen **Report a bug** (vorausgefülltes GitHub-Issue-Formular) und **Show log file**.
 
 ---

@@ -1,4 +1,4 @@
-//! Square-cornered 5-tab Settings window UI (General, Appearance, Actions, Permissions, About).
+//! Square-cornered 5-tab Settings window UI (Introduction, General, Appearance, Actions, About).
 
 use egui::epaint::{Mesh, Vertex};
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
@@ -22,28 +22,28 @@ pub const TITLEBAR_HEIGHT_PTS: f32 = 38.0;
 /// The five Settings navigation sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
+    Introduction,
     General,
     Appearance,
     Actions,
-    Permissions,
     About,
 }
 
 impl SettingsTab {
     pub const ALL: [Self; 5] = [
+        Self::Introduction,
         Self::General,
         Self::Appearance,
         Self::Actions,
-        Self::Permissions,
         Self::About,
     ];
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Introduction => "Introduction",
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Actions => "Actions",
-            Self::Permissions => "Permissions",
             Self::About => "About",
         }
     }
@@ -100,7 +100,7 @@ impl Default for SettingsState {
 impl SettingsState {
     pub fn new(os_kind: OsKind) -> Self {
         Self {
-            active_tab: SettingsTab::General,
+            active_tab: SettingsTab::Introduction,
             capture_target: None,
             conflict_error: None,
             status_notice: None,
@@ -331,17 +331,17 @@ impl SettingsState {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.active_tab {
+                        SettingsTab::Introduction => {
+                            self.render_introduction(ui, config);
+                        }
                         SettingsTab::General => {
-                            self.render_general(ui, config, &mut actions);
+                            self.render_general(ui, config, capabilities, &mut actions);
                         }
                         SettingsTab::Appearance => {
                             self.render_appearance(ui, config, &mut actions);
                         }
                         SettingsTab::Actions => {
                             self.render_actions(ui, config, &mut actions);
-                        }
-                        SettingsTab::Permissions => {
-                            self.render_permissions(ui, capabilities, &mut actions);
                         }
                         SettingsTab::About => {
                             self.render_about(ui, capabilities, &mut actions);
@@ -352,16 +352,185 @@ impl SettingsState {
         actions
     }
 
+    fn render_introduction(&self, ui: &mut Ui, config: &Config) {
+        section_header(
+            ui,
+            "Introduction",
+            "Welcome to Key to Mouse (K2M) — control your pointer completely from the keyboard. Here are all active binds.",
+        );
+
+        let fam = config.quick_modifier_family.label(self.os_kind);
+        let std_key = config.standard_hotkey.label(self.os_kind);
+        let hover_key = config.hover_hotkey.label(self.os_kind);
+
+        // 1. Grid Overlay card (Standard & Quick mode binds).
+        card(ui, |ui| {
+            ui.label(RichText::new("Grid Overlay (3-Key Targeting)").strong());
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Modifier hotkeys trigger only when tapped and released alone, so normal shortcuts \
+                     (like Cmd+C or Cmd+Click) keep working. Pick Column (A S D F G H J K L ;) > \
+                     Row (Q..P / A..; / Z../) > 10x3 Sub-grid (Q..P / A..; / Z../).",
+                )
+                .small()
+                .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+
+            ui.label(
+                RichText::new(format!("Standard Mode (Hotkey: {std_key})"))
+                    .small()
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(4.0);
+            egui::Grid::new("intro_standard_binds")
+                .num_columns(4)
+                .spacing([18.0, 4.0])
+                .show(ui, |ui| {
+                    key_help(ui, "G", "Left-click");
+                    key_help(ui, "H", "Right-click");
+                    ui.end_row();
+                    key_help(ui, "B", "Middle-click");
+                    key_help(ui, "D", "Double-click");
+                    ui.end_row();
+                    key_help(ui, "T", "Triple-click");
+                    key_help(ui, "Space", "Move without clicking");
+                    ui.end_row();
+                    key_help(ui, "V", "Back (button 4)");
+                    key_help(ui, "F", "Forward (button 5)");
+                    ui.end_row();
+                    key_help(ui, "Backspace", "Step back one selection");
+                    key_help(ui, "Esc", "Close overlay");
+                    ui.end_row();
+                });
+
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(format!("Quick Mode (Family: {fam})"))
+                    .small()
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(4.0);
+            egui::Grid::new("intro_quick_binds")
+                .num_columns(2)
+                .spacing([14.0, 4.0])
+                .show(ui, |ui| {
+                    key_help(
+                        ui,
+                        &format!("Left {fam}"),
+                        "Open in left-click mode (clicks immediately on 3rd key)",
+                    );
+                    ui.end_row();
+                    key_help(
+                        ui,
+                        &format!("Right {fam}"),
+                        "Open in right-click mode (clicks immediately on 3rd key)",
+                    );
+                    ui.end_row();
+                    key_help(
+                        ui,
+                        "B",
+                        "Press before the column key to middle-click on the 3rd key",
+                    );
+                    ui.end_row();
+                });
+        });
+
+        ui.add_space(10.0);
+
+        // 2. Hover Mode binds card.
+        card(ui, |ui| {
+            ui.label(RichText::new("Hover Mode (Continuous Pointer & Scroll)").strong());
+            ui.add_space(6.0);
+            let p = config.hover_primary;
+            let s = config.hover_secondary;
+            let primary_move = format!(
+                "{}/{}/{}/{}",
+                p.up.display_label(),
+                p.left.display_label(),
+                p.down.display_label(),
+                p.right.display_label()
+            );
+            let secondary_move = format!(
+                "{} / {} / {} / {}",
+                s.up.display_label(),
+                s.left.display_label(),
+                s.down.display_label(),
+                s.right.display_label()
+            );
+
+            egui::Grid::new("intro_hover_binds")
+                .num_columns(4)
+                .spacing([18.0, 4.0])
+                .show(ui, |ui| {
+                    key_help(ui, hover_key, "Enter / leave Hover mode");
+                    key_help(ui, "Esc", "Leave Hover mode");
+                    ui.end_row();
+                    key_help(ui, &primary_move, "Move pointer (Primary)");
+                    key_help(ui, "G", "Left-click (hold to drag)");
+                    ui.end_row();
+                    key_help(ui, "H", "Right-click");
+                    key_help(ui, "B", "Middle-click");
+                    ui.end_row();
+                    key_help(ui, "Space + Move", "Scroll wheel (all directions)");
+                    ui.label("");
+                    ui.label("");
+                    ui.end_row();
+                });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("Secondary movement keys: {secondary_move}"))
+                    .small()
+                    .color(theme::TEXT_SECONDARY),
+            );
+        });
+
+        ui.add_space(10.0);
+
+        // 3. Window & App shortcuts card.
+        card(ui, |ui| {
+            ui.label(RichText::new("Window & App Shortcuts").strong());
+            ui.add_space(6.0);
+            let close_key = if self.os_kind == OsKind::MacOs {
+                "Cmd+W"
+            } else {
+                "Close"
+            };
+            let quit_key = if self.os_kind == OsKind::MacOs {
+                "Cmd+Q"
+            } else {
+                "Tray > Quit"
+            };
+            egui::Grid::new("intro_window_binds")
+                .num_columns(2)
+                .spacing([14.0, 4.0])
+                .show(ui, |ui| {
+                    key_help(
+                        ui,
+                        close_key,
+                        "Hide Settings to the menu bar / tray (hotkeys stay active)",
+                    );
+                    ui.end_row();
+                    key_help(ui, quit_key, "Quit Key to Mouse completely");
+                    ui.end_row();
+                });
+        });
+    }
+
     fn render_general(
         &mut self,
         ui: &mut Ui,
         config: &mut Config,
+        capabilities: &CapabilityReport,
         actions: &mut Vec<SettingsAction>,
     ) {
         section_header(
             ui,
             "General",
-            "Control the pointer from your keyboard using a 10x30 grid and smooth Hover mode.",
+            "Startup behavior, active shortcuts, and OS permissions.",
         );
 
         card(ui, |ui| {
@@ -376,13 +545,17 @@ impl SettingsState {
             {
                 actions.push(SettingsAction::ConfigChanged);
             }
+            let close_note = if self.os_kind == OsKind::MacOs {
+                "Closing this window (or Cmd+W) hides Key to Mouse to the menu bar while hotkeys stay active. \
+                 Press Cmd+Q from this window or choose Quit from the menu bar to exit completely."
+            } else {
+                "Closing this window hides Key to Mouse to the system tray. \
+                 Global hotkeys remain active until you choose Quit."
+            };
             ui.label(
-                RichText::new(
-                    "Closing this window hides Key to Mouse to the menu bar or system tray. \
-                     Global hotkeys remain active until you choose Quit.",
-                )
-                .small()
-                .color(theme::TEXT_SECONDARY),
+                RichText::new(close_note)
+                    .small()
+                    .color(theme::TEXT_SECONDARY),
             );
         });
 
@@ -397,7 +570,7 @@ impl SettingsState {
                     config.standard_hotkey.label(self.os_kind)
                 ),
                 ClickMode::Quick => format!(
-                    "Grid overlay (Quick): Tap Left {} (left-click) or Right {} (right-click)",
+                    "Grid overlay (Quick): Tap Left {} (left-click), Right {} (right-click), or press B first (middle-click)",
                     config.quick_modifier_family.label(self.os_kind),
                     config.quick_modifier_family.label(self.os_kind)
                 ),
@@ -407,13 +580,79 @@ impl SettingsState {
                 "Hover mode: Tap {} to enter, tap again or press Esc to leave",
                 config.hover_hotkey.label(self.os_kind)
             ));
-            ui.add_space(6.0);
-            if ui.button("Preview overlay on active display").clicked() {
-                actions.push(SettingsAction::PreviewOverlay {
-                    animate_fade: config.fade_in_enabled,
-                });
-            }
         });
+
+        ui.add_space(14.0);
+
+        // Permissions section inside General.
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Permissions")
+                    .strong()
+                    .size(15.0)
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Refresh status").clicked() {
+                    actions.push(SettingsAction::RefreshPermissions);
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!(
+                "Active backend: {} ({})",
+                capabilities.backend_name, capabilities.os_label
+            ))
+            .small()
+            .color(theme::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+
+        for item in &capabilities.permissions {
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&item.name).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let color = match item.state {
+                            PermissionState::Granted | PermissionState::NotRequired => {
+                                theme::STATUS_OK
+                            }
+                            PermissionState::Missing => theme::STATUS_WARN,
+                            PermissionState::Unavailable => theme::STATUS_ERR,
+                        };
+                        badge(ui, item.state.badge_label(), color);
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(&item.summary);
+                ui.label(
+                    RichText::new(&item.instructions)
+                        .small()
+                        .color(theme::TEXT_SECONDARY),
+                );
+                if let (Some(label), Some(action_id)) = (&item.action_label, item.action_id) {
+                    ui.add_space(6.0);
+                    if ui.button(label).clicked() {
+                        actions.push(SettingsAction::OpenPermissionSettings(action_id));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+        }
+
+        if !capabilities.limitations.is_empty() {
+            card(ui, |ui| {
+                ui.label(RichText::new("Platform Limitations").strong());
+                ui.add_space(4.0);
+                for lim in &capabilities.limitations {
+                    ui.label(
+                        RichText::new(format!("• {lim}"))
+                            .small()
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                }
+            });
+        }
     }
 
     fn render_appearance(
@@ -943,13 +1182,13 @@ impl SettingsState {
                             key_help(ui, "G", "Left-click");
                             key_help(ui, "H", "Right-click");
                             ui.end_row();
+                            key_help(ui, "B", "Middle-click");
                             key_help(ui, "D", "Double-click");
-                            key_help(ui, "T", "Triple-click");
                             ui.end_row();
-                            key_help(ui, "M", "Middle-click");
+                            key_help(ui, "T", "Triple-click");
                             key_help(ui, "Space", "Move without clicking");
                             ui.end_row();
-                            key_help(ui, "B", "Back (button 4)");
+                            key_help(ui, "V", "Back (button 4)");
                             key_help(ui, "F", "Forward (button 5)");
                             ui.end_row();
                             key_help(ui, "Backspace", "Step back one selection");
@@ -985,9 +1224,9 @@ impl SettingsState {
                     ui.label(
                         RichText::new(format!(
                             "Quick mode: tap Left {fam} to open the overlay in left-click mode, \
-                             or tap Right {fam} to open in right-click mode. The click happens \
-                             immediately as soon as you press the 3rd (sub-grid) key. Example: \
-                             tap Left {fam}, then press G, G, Q to left-click immediately. \
+                             or tap Right {fam} to open in right-click mode (press B before the column key \
+                             for middle-click). The click happens immediately as soon as you press the 3rd \
+                             (sub-grid) key. Example: tap Left {fam}, then press G, G, Q to left-click immediately. \
                              Press Backspace to step back or Esc to cancel."
                         ))
                         .small()
@@ -1016,7 +1255,8 @@ impl SettingsState {
             ui.label(
                 RichText::new(
                     "Tap the Hover hotkey to enter; tap again or press Esc to leave. \
-                     Hold a direction key to move; hold Space + direction key to scroll. G left-clicks (hold G to drag), H right-clicks.",
+                     Hold a direction key to move; hold Space + direction key to scroll. \
+                     G left-clicks (hold G to drag), H right-clicks, B middle-clicks.",
                 )
                 .small()
                 .color(theme::TEXT_SECONDARY),
@@ -1178,82 +1418,6 @@ impl SettingsState {
                 );
             });
         });
-    }
-
-    fn render_permissions(
-        &mut self,
-        ui: &mut Ui,
-        capabilities: &CapabilityReport,
-        actions: &mut Vec<SettingsAction>,
-    ) {
-        section_header(
-            ui,
-            "Permissions",
-            "Key to Mouse needs OS permission to observe solo-tap hotkeys and move/click the pointer.",
-        );
-
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "Active backend: {} ({})",
-                    capabilities.backend_name, capabilities.os_label
-                ))
-                .small()
-                .color(theme::TEXT_SECONDARY),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Refresh status").clicked() {
-                    actions.push(SettingsAction::RefreshPermissions);
-                }
-            });
-        });
-        ui.add_space(8.0);
-
-        for item in &capabilities.permissions {
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&item.name).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let color = match item.state {
-                            PermissionState::Granted | PermissionState::NotRequired => {
-                                theme::STATUS_OK
-                            }
-                            PermissionState::Missing => theme::STATUS_WARN,
-                            PermissionState::Unavailable => theme::STATUS_ERR,
-                        };
-                        badge(ui, item.state.badge_label(), color);
-                    });
-                });
-                ui.add_space(4.0);
-                ui.label(&item.summary);
-                ui.label(
-                    RichText::new(&item.instructions)
-                        .small()
-                        .color(theme::TEXT_SECONDARY),
-                );
-                if let (Some(label), Some(action_id)) = (&item.action_label, item.action_id) {
-                    ui.add_space(6.0);
-                    if ui.button(label).clicked() {
-                        actions.push(SettingsAction::OpenPermissionSettings(action_id));
-                    }
-                }
-            });
-            ui.add_space(8.0);
-        }
-
-        if !capabilities.limitations.is_empty() {
-            card(ui, |ui| {
-                ui.label(RichText::new("Platform Limitations").strong());
-                ui.add_space(4.0);
-                for lim in &capabilities.limitations {
-                    ui.label(
-                        RichText::new(format!("• {lim}"))
-                            .small()
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                }
-            });
-        }
     }
 
     fn render_about(

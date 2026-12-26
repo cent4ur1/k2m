@@ -57,6 +57,7 @@ pub enum SettingsViewEvent {
     },
     WindowResized,
     WindowCloseRequested,
+    QuitRequested,
     DragRequested,
 }
 
@@ -349,6 +350,25 @@ define_class!(
             self.emit(SettingsViewEvent::Scroll { dx, dy });
         }
 
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            let flags = event.modifierFlags();
+            if flags.contains(NSEventModifierFlags::Command) {
+                let key = logical_key_from_keycode(event.keyCode());
+                if key == LogicalKey::Q {
+                    self.emit(SettingsViewEvent::QuitRequested);
+                    true
+                } else if key == LogicalKey::W {
+                    self.emit(SettingsViewEvent::WindowCloseRequested);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let key = logical_key_from_keycode(event.keyCode());
@@ -606,6 +626,29 @@ fn nsimage_from_rgba(
     let img = NSImage::initWithSize(NSImage::alloc(), NSSize::new(point_size, point_size));
     img.addRepresentation(&rep);
     Some(img)
+}
+
+/// Installs a minimal macOS application menu bar with `Quit Key to Mouse (Cmd+Q)` so
+/// Cmd+Q from the Settings window or top menu bar always quits the entire application cleanly.
+pub fn install_main_menu(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    let main_menu = NSMenu::new(mtm);
+    let app_menu_item = NSMenuItem::new(mtm);
+    main_menu.addItem(&app_menu_item);
+
+    let app_menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str("Key to Mouse"));
+    // SAFETY: `terminate:` is a standard NSApplication action selector.
+    let quit_item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str("Quit Key to Mouse"),
+            Some(sel!(terminate:)),
+            &NSString::from_str("q"),
+        )
+    };
+    app_menu.addItem(&quit_item);
+    app_menu_item.setSubmenu(Some(&app_menu));
+    app.setMainMenu(Some(&main_menu));
 }
 
 /// Helper to terminate the macOS NSApplication cleanly.

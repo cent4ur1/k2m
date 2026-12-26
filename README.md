@@ -28,14 +28,14 @@
 - **Standard mode** (default): after selecting Column → Row → Sub-cell, press:
   - `G` — Left-click
   - `H` — Right-click
+  - `B` — Middle-click
   - `D` — Double-click
   - `T` — Triple-click
-  - `M` — Middle-click
-  - `B` — Back (mouse button 4)
+  - `V` — Back (mouse button 4)
   - `F` — Forward (mouse button 5)
   - `Space` — Move without clicking
 - **Quick mode**: choose one modifier family (`Command`/`Win`/`Super`, `Option`/`Alt`, or `Control`; mixed pairs are disallowed).
-  - Tap the **Left** key to open in **left-click** mode; tap the **Right** key to open in **right-click** mode.
+  - Tap the **Left** key to open in **left-click** mode; tap the **Right** key to open in **right-click** mode; optionally press **`B`** before the column key for **middle-click**.
   - Clicks immediately when the 3rd (sub-grid) key is pressed (e.g., tap Left Command, then `G`, `G`, `Q` to left-click immediately).
 - Press `Backspace` to step back one selection, or `Esc` to close the overlay.
 
@@ -43,13 +43,13 @@
 - Separate continuous pointer mode with its own solo-tap hotkey (default: **Left Option** / **Left Alt**). Tap to enter; tap again or press `Esc` to leave.
 - Pointer moves smoothly while a direction key is held (with adjustable **Pointer speed** and **Mouse acceleration** sliders) and stops immediately upon release.
 - Hold **Space** + any Hover movement key to scroll (Up scrolls up, Down scrolls down, Left/Right scroll horizontally), with a **Smooth scroll** toggle (touchpad-style smooth glide vs. instant wheel steps) and a **Scroll speed** slider.
-- `G` left-clicks (hold `G` while moving to drag-click) and `H` right-clicks while staying in Hover mode.
+- `G` left-clicks (hold `G` while moving to drag-click), `H` right-clicks, and `B` middle-clicks while staying in Hover mode.
 - Optional **Hover Mode indicator** toggle displaying a small grey `"Hover Mode"` box at the top center of the active screen (positioned cleanly below the menu bar / notch) while Hover mode is active.
 - Both **WASD** and **Arrow keys** work by default (shown side by side in two columns in Settings) and every direction can be customized with automatic conflict prevention.
 
 ### 4. Settings, Tray & Privacy
-- Square-cornered Settings window with 5 tabs: **General**, **Appearance**, **Actions**, **Permissions**, and **About**.
-- Closing Settings hides K2M to the menu bar / system tray (`Open settings`, `Quit`) while hotkeys keep working.
+- Square-cornered Settings window with 5 tabs: **Introduction**, **General** (including Permissions), **Appearance**, **Actions**, and **About**.
+- Closing Settings (or `Cmd+W` on macOS) hides K2M to the menu bar / system tray (`Open settings`, `Quit`) while hotkeys keep working; pressing `Cmd+Q` from the Settings window on macOS quits K2M completely.
 - **Local privacy-first logging**: rotating logs capped at <= 1 MB total, never recording typed keys or personal data, with zero automatic uploads. Includes **Report a bug** (pre-filled GitHub issue form) and **Show log file** buttons.
 
 ---
