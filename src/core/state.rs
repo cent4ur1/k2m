@@ -924,22 +924,24 @@ fn emit_finish_scroll_gesture(gesture: SmoothScrollGesture, effects: &mut Vec<En
     }
 }
 
-/// Maps the Hover scroll speed slider (`MIN_SCROLL_SPEED..=MAX_SCROLL_SPEED`) onto an
-/// exponential curve so the lowest settings are genuinely slow and precise while the upper end
-/// scrolls faster than before.
-/// - `smooth == true`: points/pixels per second (`18.0 ..= 4500.0`).
-/// - `smooth == false`: discrete wheel lines per second (`0.75 ..= 95.0`).
+/// Maps the Hover scroll speed slider (`0.0..=20.0`) onto a smooth two-segment exponential curve
+/// anchored at the midpoint (`10.0` = medium, matching the previous max speed):
+/// - `smooth == true`: points/pixels per second (`120.0` at 0 -> `4,500.0` at 10 -> `18,000.0` at 20).
+/// - `smooth == false`: discrete wheel lines per second (`3.0` at 0 -> `95.0` at 10 -> `380.0` at 20).
 pub fn hover_scroll_rate(scroll_speed: f32, smooth: bool) -> f64 {
     let span = f64::from(MAX_SCROLL_SPEED - MIN_SCROLL_SPEED).max(1.0);
     let t = ((f64::from(scroll_speed) - f64::from(MIN_SCROLL_SPEED)) / span).clamp(0.0, 1.0);
-    if smooth {
-        const MIN_PX_PER_SEC: f64 = 18.0;
-        const MAX_PX_PER_SEC: f64 = 4500.0;
-        MIN_PX_PER_SEC * (MAX_PX_PER_SEC / MIN_PX_PER_SEC).powf(t)
+    let (min_rate, mid_rate, max_rate): (f64, f64, f64) = if smooth {
+        (120.0, 4500.0, 18000.0)
     } else {
-        const MIN_LINES_PER_SEC: f64 = 0.75;
-        const MAX_LINES_PER_SEC: f64 = 95.0;
-        MIN_LINES_PER_SEC * (MAX_LINES_PER_SEC / MIN_LINES_PER_SEC).powf(t)
+        (3.0, 95.0, 380.0)
+    };
+    if t <= 0.5 {
+        let u = t * 2.0;
+        min_rate * (mid_rate / min_rate).powf(u)
+    } else {
+        let u = (t - 0.5) * 2.0;
+        mid_rate * (max_rate / mid_rate).powf(u)
     }
 }
 
@@ -1383,16 +1385,16 @@ mod tests {
         let smooth_min = hover_scroll_rate(MIN_SCROLL_SPEED, true);
         let smooth_mid = hover_scroll_rate(10.0, true);
         let smooth_max = hover_scroll_rate(MAX_SCROLL_SPEED, true);
-        assert!(smooth_min <= 25.0);
-        assert!(smooth_min < smooth_mid && smooth_mid < smooth_max);
-        assert!(smooth_max >= 4000.0);
+        assert!((smooth_min - 120.0).abs() < 1e-4);
+        assert!((smooth_mid - 4500.0).abs() < 1e-4);
+        assert!((smooth_max - 18000.0).abs() < 1e-4);
 
         let instant_min = hover_scroll_rate(MIN_SCROLL_SPEED, false);
         let instant_mid = hover_scroll_rate(10.0, false);
         let instant_max = hover_scroll_rate(MAX_SCROLL_SPEED, false);
-        assert!(instant_min <= 1.0);
-        assert!(instant_min < instant_mid && instant_mid < instant_max);
-        assert!(instant_max >= 90.0);
+        assert!((instant_min - 3.0).abs() < 1e-4);
+        assert!((instant_mid - 95.0).abs() < 1e-4);
+        assert!((instant_max - 380.0).abs() < 1e-4);
     }
 
     #[test]

@@ -13,9 +13,9 @@ pub const DEFAULT_HOVER_SPEED: f32 = 650.0;
 pub const MIN_HOVER_ACCEL: f32 = 0.0;
 pub const MAX_HOVER_ACCEL: f32 = 10.0;
 pub const DEFAULT_HOVER_ACCEL: f32 = 2.5;
-pub const MIN_SCROLL_SPEED: f32 = 1.0;
+pub const MIN_SCROLL_SPEED: f32 = 0.0;
 pub const MAX_SCROLL_SPEED: f32 = 20.0;
-pub const DEFAULT_SCROLL_SPEED: f32 = 8.0;
+pub const DEFAULT_SCROLL_SPEED: f32 = 10.0;
 pub const DEFAULT_FADE_DURATION_MS: u32 = 160;
 pub const MIN_OVERLAY_DELAY_MS: u32 = 0;
 pub const MAX_OVERLAY_DELAY_MS: u32 = 1000;
@@ -130,7 +130,7 @@ pub struct Config {
     pub hover_acceleration: f32,
     /// When true, Space + direction scrolls smoothly like a touchpad; when false, scrolls instantly.
     pub hover_smooth_scroll: bool,
-    /// Scroll speed multiplier in Hover mode (`1.0..=20.0`).
+    /// Scroll speed multiplier in Hover mode (`0.0..=20.0`).
     pub hover_scroll_speed: f32,
 }
 

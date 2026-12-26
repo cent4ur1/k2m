@@ -1141,13 +1141,13 @@ impl SettingsState {
                             config.sanitize();
                             actions.push(SettingsAction::ConfigChanged);
                         }
-                        let hint = if config.hover_scroll_speed <= 3.0 {
+                        let hint = if config.hover_scroll_speed <= 2.5 {
                             "Very slow"
                         } else if config.hover_scroll_speed < 7.5 {
                             "Slow"
-                        } else if config.hover_scroll_speed < 13.5 {
+                        } else if config.hover_scroll_speed <= 13.0 {
                             "Medium"
-                        } else if config.hover_scroll_speed < 18.0 {
+                        } else if config.hover_scroll_speed < 17.5 {
                             "Fast"
                         } else {
                             "Very fast"
