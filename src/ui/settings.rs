@@ -1141,12 +1141,16 @@ impl SettingsState {
                             config.sanitize();
                             actions.push(SettingsAction::ConfigChanged);
                         }
-                        let hint = if config.hover_scroll_speed < 4.5 {
+                        let hint = if config.hover_scroll_speed <= 3.0 {
+                            "Very slow"
+                        } else if config.hover_scroll_speed < 7.5 {
                             "Slow"
-                        } else if config.hover_scroll_speed < 11.0 {
+                        } else if config.hover_scroll_speed < 13.5 {
                             "Medium"
-                        } else {
+                        } else if config.hover_scroll_speed < 18.0 {
                             "Fast"
+                        } else {
+                            "Very fast"
                         };
                         ui.label(RichText::new(hint).small().color(theme::TEXT_MUTED));
                     });

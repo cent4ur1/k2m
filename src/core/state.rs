@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::core::config::{ClickMode, Config};
+use crate::core::config::{ClickMode, Config, MAX_SCROLL_SPEED, MIN_SCROLL_SPEED};
 use crate::core::grid::{Point, Rect, subcell_center};
 use crate::core::keys::{
     HoverDirection, LogicalKey, ModifierKey, ModifierSide, MouseAction, MouseButton,
@@ -674,7 +674,7 @@ impl InputEngine {
         let smooth_coasting = !hover.space_held
             && hover.held.is_empty()
             && hover.smooth_scroll
-            && (hover.scroll_vel_x.abs() > 4.0 || hover.scroll_vel_y.abs() > 4.0);
+            && (hover.scroll_vel_x.abs() > 1.5 || hover.scroll_vel_y.abs() > 1.5);
 
         if hover.space_held || smooth_coasting {
             let (dir_x, dir_y) = if hover.space_held {
@@ -686,7 +686,7 @@ impl InputEngine {
 
             if hover.smooth_scroll {
                 // Smooth touchpad-style scrolling: exponential ease-in while held, smooth coast-out on release.
-                let target_px_per_sec = f64::from(hover.scroll_speed) * 140.0;
+                let target_px_per_sec = hover_scroll_rate(hover.scroll_speed, true);
                 let tx = dir_x * target_px_per_sec;
                 let ty = dir_y * target_px_per_sec;
                 let tau = if dir_x != 0.0 || dir_y != 0.0 {
@@ -698,11 +698,11 @@ impl InputEngine {
                 hover.scroll_vel_x += (tx - hover.scroll_vel_x) * alpha;
                 hover.scroll_vel_y += (ty - hover.scroll_vel_y) * alpha;
 
-                if dir_x == 0.0 && hover.scroll_vel_x.abs() < 4.0 {
+                if dir_x == 0.0 && hover.scroll_vel_x.abs() < 1.5 {
                     hover.scroll_vel_x = 0.0;
                     hover.scroll_rem_x = 0.0;
                 }
-                if dir_y == 0.0 && hover.scroll_vel_y.abs() < 4.0 {
+                if dir_y == 0.0 && hover.scroll_vel_y.abs() < 1.5 {
                     hover.scroll_vel_y = 0.0;
                     hover.scroll_rem_y = 0.0;
                 }
@@ -731,7 +731,7 @@ impl InputEngine {
                     hover.scroll_rem_y = 0.0;
                     return None;
                 }
-                let lines_per_sec = f64::from(hover.scroll_speed) * 3.0;
+                let lines_per_sec = hover_scroll_rate(hover.scroll_speed, false);
                 hover.scroll_rem_x += dir_x * lines_per_sec * f64::from(dt);
                 hover.scroll_rem_y += dir_y * lines_per_sec * f64::from(dt);
                 let dx = hover.scroll_rem_x.trunc() as i32;
@@ -796,6 +796,25 @@ impl InputEngine {
             dy: (vy / mag) * dist,
             dragging: hover.left_button_held,
         })
+    }
+}
+
+/// Maps the Hover scroll speed slider (`MIN_SCROLL_SPEED..=MAX_SCROLL_SPEED`) onto an
+/// exponential curve so the lowest settings are genuinely slow and precise while the upper end
+/// scrolls faster than before.
+/// - `smooth == true`: points/pixels per second (`18.0 ..= 4500.0`).
+/// - `smooth == false`: discrete wheel lines per second (`0.75 ..= 95.0`).
+pub fn hover_scroll_rate(scroll_speed: f32, smooth: bool) -> f64 {
+    let span = f64::from(MAX_SCROLL_SPEED - MIN_SCROLL_SPEED).max(1.0);
+    let t = ((f64::from(scroll_speed) - f64::from(MIN_SCROLL_SPEED)) / span).clamp(0.0, 1.0);
+    if smooth {
+        const MIN_PX_PER_SEC: f64 = 18.0;
+        const MAX_PX_PER_SEC: f64 = 4500.0;
+        MIN_PX_PER_SEC * (MAX_PX_PER_SEC / MIN_PX_PER_SEC).powf(t)
+    } else {
+        const MIN_LINES_PER_SEC: f64 = 0.75;
+        const MAX_LINES_PER_SEC: f64 = 95.0;
+        MIN_LINES_PER_SEC * (MAX_LINES_PER_SEC / MIN_LINES_PER_SEC).powf(t)
     }
 }
 
@@ -1131,15 +1150,20 @@ mod tests {
                 smooth: false
             }]
         );
-        // Sustained hold continues scrolling up.
-        assert!(matches!(
-            engine.tick_hover(0.08),
-            Some(EngineEffect::Scroll {
+        // Sustained hold continues scrolling up at the configured instant rate.
+        let mut saw_instant_up = false;
+        for _ in 0..8 {
+            if let Some(EngineEffect::Scroll {
                 dx: 0,
                 dy,
-                smooth: false
-            }) if dy > 0
-        ));
+                smooth: false,
+            }) = engine.tick_hover(0.08)
+                && dy > 0
+            {
+                saw_instant_up = true;
+            }
+        }
+        assert!(saw_instant_up);
         // Release W -> instant stop (no coasting).
         engine.on_key_event(LogicalKey::W, false, &instant_cfg);
         assert_eq!(engine.tick_hover(0.05), None);
@@ -1165,18 +1189,19 @@ mod tests {
         };
         engine.on_key_event(LogicalKey::Space, true, &smooth_cfg);
         engine.on_key_event(LogicalKey::S, true, &smooth_cfg);
-        let tick1 = engine.tick_hover(0.016);
-        assert!(matches!(
-            tick1,
-            Some(EngineEffect::Scroll {
+        let mut saw_smooth_down = false;
+        for _ in 0..10 {
+            if let Some(EngineEffect::Scroll {
                 dx: 0,
                 dy,
-                smooth: true
-            }) if dy < 0
-        ));
-        for _ in 0..10 {
-            let _ = engine.tick_hover(0.016);
+                smooth: true,
+            }) = engine.tick_hover(0.016)
+                && dy < 0
+            {
+                saw_smooth_down = true;
+            }
         }
+        assert!(saw_smooth_down);
         // Release S while Space still held -> smooth touchpad glide continues decaying cleanly.
         engine.on_key_event(LogicalKey::S, false, &smooth_cfg);
         assert!(matches!(
@@ -1188,10 +1213,27 @@ mod tests {
             }) if dy < 0
         ));
         // Eventually decays completely to rest.
-        for _ in 0..80 {
+        for _ in 0..100 {
             let _ = engine.tick_hover(0.016);
         }
         assert_eq!(engine.tick_hover(0.016), None);
+    }
+
+    #[test]
+    fn hover_scroll_speed_curve_is_slow_at_min_and_fast_at_max() {
+        let smooth_min = hover_scroll_rate(MIN_SCROLL_SPEED, true);
+        let smooth_mid = hover_scroll_rate(10.0, true);
+        let smooth_max = hover_scroll_rate(MAX_SCROLL_SPEED, true);
+        assert!(smooth_min <= 25.0);
+        assert!(smooth_min < smooth_mid && smooth_mid < smooth_max);
+        assert!(smooth_max >= 4000.0);
+
+        let instant_min = hover_scroll_rate(MIN_SCROLL_SPEED, false);
+        let instant_mid = hover_scroll_rate(10.0, false);
+        let instant_max = hover_scroll_rate(MAX_SCROLL_SPEED, false);
+        assert!(instant_min <= 1.0);
+        assert!(instant_min < instant_mid && instant_mid < instant_max);
+        assert!(instant_max >= 90.0);
     }
 
     #[test]
