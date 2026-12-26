@@ -35,7 +35,7 @@
   - `F` — Suivant (bouton 5 de la souris)
   - `Space` — Déplacer sans cliquer
 - **Mode rapide (Quick) :** choisissez une famille de modificateurs (`Command`/`Win`/`Super`, `Option`/`Alt` ou `Control` ; les paires mixtes sont interdites).
-  - Appuyez sur la touche **gauche** pour ouvrir en mode **clic gauche** ; appuyez sur la touche **droite** pour ouvrir en mode **clic droit** ; appuyez sur **`B`** avant la touche de colonne pour un **clic milieu**.
+  - Appuyez sur la touche **gauche** pour ouvrir en mode **clic gauche** ; appuyez sur la touche **droite** pour ouvrir en mode **clic droit**.
   - Le clic s'effectue immédiatement dès l'appui sur la 3e touche (sous-grille) (par ex., appuyez sur Command gauche puis `G`, `G`, `Q` pour cliquer à gauche immédiatement).
 - Appuyez sur `Backspace` pour revenir d'une étape en arrière, ou sur `Esc` pour fermer la superposition.
 

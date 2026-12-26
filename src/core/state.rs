@@ -13,7 +13,6 @@ pub enum GridIntent {
     Standard,
     QuickLeft,
     QuickRight,
-    QuickMiddle,
 }
 
 /// Progressive 3-key targeting stage inside Grid mode.
@@ -473,22 +472,6 @@ impl InputEngine {
 
         match session.stage {
             GridStage::AwaitingColumn => {
-                // In Quick mode, pressing B before the column key switches to middle-click.
-                if key == LogicalKey::B
-                    && matches!(
-                        session.intent,
-                        GridIntent::QuickLeft | GridIntent::QuickRight | GridIntent::QuickMiddle
-                    )
-                {
-                    session.intent = GridIntent::QuickMiddle;
-                    self.mode = AppMode::Grid(session);
-                    let effects = if self.pending_overlay.is_none() {
-                        vec![EngineEffect::UpdateOverlay { session }]
-                    } else {
-                        Vec::new()
-                    };
-                    return (KeyDisposition::Consume, effects);
-                }
                 if let Some(col) = key.as_column_index() {
                     session.stage = GridStage::AwaitingRow { col };
                     self.mode = AppMode::Grid(session);
@@ -539,19 +522,6 @@ impl InputEngine {
                             }
                             effects.push(EngineEffect::PerformAction {
                                 action: MouseAction::RightClick,
-                                point: Some(point),
-                            });
-                            return (KeyDisposition::Consume, effects);
-                        }
-                        GridIntent::QuickMiddle => {
-                            let was_pending = self.pending_overlay.take().is_some();
-                            self.mode = AppMode::Idle;
-                            let mut effects = Vec::new();
-                            if !was_pending {
-                                effects.push(EngineEffect::HideOverlay);
-                            }
-                            effects.push(EngineEffect::PerformAction {
-                                action: MouseAction::MiddleClick,
                                 point: Some(point),
                             });
                             return (KeyDisposition::Consume, effects);
@@ -1500,10 +1470,10 @@ mod tests {
     }
 
     #[test]
-    fn b_middle_clicks_in_quick_and_standard_modes() {
+    fn b_middle_clicks_in_standard_mode_only_not_quick_mode() {
         let mut engine = InputEngine::new();
 
-        // 1. Quick mode: tap Left Command -> press B -> G, G, Q -> immediate MiddleClick.
+        // 1. Quick mode: B is NOT a middle-click override; it remains a normal row/sub-cell selection key.
         let quick_cfg = Config {
             click_mode: ClickMode::Quick,
             quick_modifier_family: ModifierFamily::Command,
@@ -1513,25 +1483,16 @@ mod tests {
         engine.on_modifier_event(ModifierKey::LeftCommand, false, 150, display(), &quick_cfg);
         let (db, eb) = engine.on_key_event(LogicalKey::B, true, &quick_cfg);
         assert_eq!(db, KeyDisposition::Consume);
-        assert!(matches!(
-            eb.as_slice(),
-            [EngineEffect::UpdateOverlay {
-                session: GridSession {
-                    intent: GridIntent::QuickMiddle,
-                    stage: GridStage::AwaitingColumn,
-                    ..
-                }
-            }]
-        ));
+        assert!(eb.is_empty());
         engine.on_key_event(LogicalKey::G, true, &quick_cfg);
-        engine.on_key_event(LogicalKey::B, true, &quick_cfg); // B still works as row 24!
-        let (_, e_click) = engine.on_key_event(LogicalKey::B, true, &quick_cfg); // and sub-cell B!
+        engine.on_key_event(LogicalKey::B, true, &quick_cfg); // row 24
+        let (_, e_click) = engine.on_key_event(LogicalKey::B, true, &quick_cfg); // sub-cell B
         assert!(matches!(
             e_click.as_slice(),
             [
                 EngineEffect::HideOverlay,
                 EngineEffect::PerformAction {
-                    action: MouseAction::MiddleClick,
+                    action: MouseAction::LeftClick,
                     point: Some(_),
                 }
             ]

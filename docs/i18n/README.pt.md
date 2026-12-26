@@ -35,7 +35,7 @@
   - `F` — Avançar (botão 5 do mouse)
   - `Space` — Mover sem clicar
 - **Modo rápido (Quick):** escolha uma família de modificadores (`Command`/`Win`/`Super`, `Option`/`Alt` ou `Control`; pares mistos não são permitidos).
-  - Toque na tecla **esquerda** para abrir no modo **clique esquerdo**; toque na tecla **direita** para abrir no modo **clique direito**; opcionalmente pressione **`B`** antes da tecla de coluna para **clique do meio**.
+  - Toque na tecla **esquerda** para abrir no modo **clique esquerdo**; toque na tecla **direita** para abrir no modo **clique direito**.
   - Clica imediatamente ao pressionar a 3.ª tecla (subgrade) (por exemplo, toque em Command esquerdo e depois `G`, `G`, `Q` para clicar com o botão esquerdo imediatamente).
 - Pressione `Backspace` para voltar uma etapa da seleção, ou `Esc` para fechar a sobreposição.
 

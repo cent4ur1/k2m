@@ -35,7 +35,7 @@
   - `F` — Adelante (botón 5 del ratón)
   - `Space` — Mover sin hacer clic
 - **Modo rápido (Quick):** elige una familia de modificadores (`Command`/`Win`/`Super`, `Option`/`Alt` o `Control`; no se permiten pares mixtos).
-  - Pulsa la tecla **izquierda** para abrir en modo **clic izquierdo**; pulsa la tecla **derecha** para abrir en modo **clic derecho**; opcionalmente pulsa **`B`** antes de la tecla de columna para **clic central**.
+  - Pulsa la tecla **izquierda** para abrir en modo **clic izquierdo**; pulsa la tecla **derecha** para abrir en modo **clic derecho**.
   - Hace clic de inmediato al pulsar la 3.ª tecla (subcuadrícula) (por ejemplo, pulsa Command izquierdo y luego `G`, `G`, `Q` para hacer clic izquierdo al instante).
 - Pulsa `Backspace` para retroceder un paso en la selección, o `Esc` para cerrar la superposición.
 

@@ -35,7 +35,7 @@
   - `F` — Vorwärts (Maustaste 5)
   - `Space` — Nur bewegen ohne Klick
 - **Schnellmodus (Quick):** Wählen Sie eine Modifier-Familie (`Command`/`Win`/`Super`, `Option`/`Alt` oder `Control`; gemischte Paare sind nicht erlaubt).
-  - Ein kurzes Tippen auf die **linke** Taste öffnet das Overlay im **Linksklick-Modus**; ein Tippen auf die **rechte** Taste im **Rechtsklick-Modus**; **`B`** vor der Spaltentaste schaltet auf **Mittelklick** um.
+  - Ein kurzes Tippen auf die **linke** Taste öffnet das Overlay im **Linksklick-Modus**; ein Tippen auf die **rechte** Taste im **Rechtsklick-Modus**.
   - Der Klick erfolgt sofort beim Drücken der 3. (Unterraster-)Taste (z. B. linke Command-Taste antippen, dann `G`, `G`, `Q` für einen sofortigen Linksklick).
 - `Backspace` geht einen Auswahlschritt zurück; `Esc` schließt das Overlay.
 

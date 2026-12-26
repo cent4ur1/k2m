@@ -35,7 +35,7 @@
   - `F` — Forward (mouse button 5)
   - `Space` — Move without clicking
 - **Quick mode**: choose one modifier family (`Command`/`Win`/`Super`, `Option`/`Alt`, or `Control`; mixed pairs are disallowed).
-  - Tap the **Left** key to open in **left-click** mode; tap the **Right** key to open in **right-click** mode; optionally press **`B`** before the column key for **middle-click**.
+  - Tap the **Left** key to open in **left-click** mode; tap the **Right** key to open in **right-click** mode.
   - Clicks immediately when the 3rd (sub-grid) key is pressed (e.g., tap Left Command, then `G`, `G`, `Q` to left-click immediately).
 - Press `Backspace` to step back one selection, or `Esc` to close the overlay.
 

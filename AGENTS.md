@@ -101,7 +101,6 @@ k2m/
 - **Quick mode**: User chooses one modifier family (`Command`, `Option`, or `Control`; mixed pairs disallowed).
   - Left modifier solo-tap -> opens overlay in left-click mode.
   - Right modifier solo-tap -> opens overlay in right-click mode.
-  - Pressing `B` before the column key switches Quick mode to middle-click.
   - Click happens immediately upon pressing the 3rd (sub-grid) key.
   - Quick mode is explained only in Settings, never on the overlay.
 - **Navigation**: `Backspace` steps back one selection; `Esc` closes the overlay.

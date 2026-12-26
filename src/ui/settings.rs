@@ -430,12 +430,6 @@ impl SettingsState {
                         "Open in right-click mode (clicks immediately on 3rd key)",
                     );
                     ui.end_row();
-                    key_help(
-                        ui,
-                        "B",
-                        "Press before the column key to middle-click on the 3rd key",
-                    );
-                    ui.end_row();
                 });
         });
 
@@ -570,7 +564,7 @@ impl SettingsState {
                     config.standard_hotkey.label(self.os_kind)
                 ),
                 ClickMode::Quick => format!(
-                    "Grid overlay (Quick): Tap Left {} (left-click), Right {} (right-click), or press B first (middle-click)",
+                    "Grid overlay (Quick): Tap Left {} (left-click) or Right {} (right-click)",
                     config.quick_modifier_family.label(self.os_kind),
                     config.quick_modifier_family.label(self.os_kind)
                 ),
@@ -1224,9 +1218,9 @@ impl SettingsState {
                     ui.label(
                         RichText::new(format!(
                             "Quick mode: tap Left {fam} to open the overlay in left-click mode, \
-                             or tap Right {fam} to open in right-click mode (press B before the column key \
-                             for middle-click). The click happens immediately as soon as you press the 3rd \
-                             (sub-grid) key. Example: tap Left {fam}, then press G, G, Q to left-click immediately. \
+                             or tap Right {fam} to open in right-click mode. The click happens \
+                             immediately as soon as you press the 3rd (sub-grid) key. Example: \
+                             tap Left {fam}, then press G, G, Q to left-click immediately. \
                              Press Backspace to step back or Esc to cancel."
                         ))
                         .small()
